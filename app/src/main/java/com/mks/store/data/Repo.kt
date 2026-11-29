@@ -1,0 +1,229 @@
+package com.mks.store.data
+
+import androidx.room.withTransaction
+import com.mks.store.domain.Pricing
+import java.util.concurrent.atomic.AtomicLong
+
+private val keyGen = AtomicLong(1)
+
+/** One line in the bill being made. Rates are a snapshot taken when the line was added. */
+data class CartLine(
+    val product: Product,
+    val qty: Long,
+    val mode: String,
+    val sellRate: Long,
+    val costRate: Long,
+    val amount: Long,
+    val cost: Long,
+    val key: Long = keyGen.getAndIncrement()
+)
+
+data class PurchaseLine(
+    val product: Product,
+    val qty: Long,
+    val amount: Long,
+    /** selling price per kg / L / piece, if the owner said it */
+    val sellPerUnit: Long? = null,
+    val key: Long = keyGen.getAndIncrement()
+)
+
+class Repo(private val db: AppDatabase) {
+    val dao: MksDao = db.dao()
+
+    private fun now() = System.currentTimeMillis()
+
+    // ---------------- Products ----------------
+
+    /**
+     * Saves a product. For a new product [stockValue] is the opening stock.
+     * For an existing product [stockValue] (if not null) is the real counted stock; the
+     * difference goes in as an ADJUST movement. currentStock is never overwritten from the UI copy.
+     */
+    suspend fun saveProduct(input: Product, stockValue: Long?): Long = db.withTransaction {
+        val t = now()
+        if (input.id == 0L) {
+            val id = dao.insertProduct(input.copy(currentStock = 0, updatedAt = t))
+            dao.insertPrice(PriceHistory(productId = id, costPaise = input.costPaise, createdAt = t))
+            if (stockValue != null && stockValue != 0L) {
+                dao.insertMove(StockMove(productId = id, qtyChange = stockValue, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t))
+                dao.addStock(id, stockValue, t)
+            }
+            id
+        } else {
+            val old = dao.product(input.id) ?: error("Product missing")
+            dao.updateProduct(input.copy(currentStock = old.currentStock, updatedAt = t))
+            if (old.costPaise != input.costPaise) {
+                dao.insertPrice(PriceHistory(productId = input.id, costPaise = input.costPaise, createdAt = t))
+            }
+            if (stockValue != null && stockValue != old.currentStock) {
+                val diff = stockValue - old.currentStock
+                dao.insertMove(StockMove(productId = input.id, qtyChange = diff, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t))
+                dao.addStock(input.id, diff, t)
+            }
+            input.id
+        }
+    }
+
+    /** Remembers another name for an item, e.g. what the voice heard when the owner picked it. */
+    suspend fun addAlias(id: Long, alias: String) = db.withTransaction {
+        val a = alias.trim()
+        if (a.length < 2) return@withTransaction
+        val p = dao.product(id) ?: return@withTransaction
+        val existing = (listOf(p.nameTa, p.nameEn) + p.aliases.split(',')).map { it.trim().lowercase() }
+        if (a.lowercase() in existing) return@withTransaction
+        val merged = (p.aliases.split(',').map { it.trim() }.filter { it.isNotEmpty() } + a).joinToString(",")
+        dao.updateProduct(p.copy(aliases = merged, updatedAt = now()))
+    }
+
+    suspend fun deactivateProduct(id: Long) = db.withTransaction {
+        val p = dao.product(id) ?: return@withTransaction
+        dao.updateProduct(p.copy(isActive = false, updatedAt = now()))
+    }
+
+    /**
+     * Today's price screen: productId -> new cost per kg / L / piece.
+     * [sells]: productId -> selling price per unit; stored as a fixed ₹ margin over cost.
+     */
+    suspend fun updateCosts(changes: Map<Long, Long>, sells: Map<Long, Long> = emptyMap()) = db.withTransaction {
+        val t = now()
+        for ((id, cost) in changes) {
+            if (cost < 0) continue
+            dao.setCost(id, cost, t)
+            dao.insertPrice(PriceHistory(productId = id, costPaise = cost, createdAt = t))
+        }
+        for ((id, sell) in sells) {
+            val cost = changes[id] ?: dao.product(id)?.costPaise ?: continue
+            if (sell >= cost) dao.setMargin(id, MarginType.FIXED, sell - cost, t)
+        }
+    }
+
+    // ---------------- Billing ----------------
+
+    data class BillResult(val billId: Long, val total: Long, val received: Long, val change: Long, val credit: Long)
+
+    /**
+     * Saves bill + items + stock movements + credit entry in ONE transaction.
+     * If anything fails nothing is saved.
+     */
+    suspend fun saveBill(lines: List<CartLine>, partyId: Long?, roundStep: Long, receivedPaise: Long): BillResult {
+        require(lines.isNotEmpty()) { "Empty bill" }
+        require(receivedPaise >= 0) { "Bad amount" }
+        val subtotal = lines.sumOf { it.amount }
+        val total = Pricing.roundBill(subtotal, roundStep)
+        val roundOff = total - subtotal
+        val credit = if (receivedPaise < total) total - receivedPaise else 0L
+        val change = if (receivedPaise > total) receivedPaise - total else 0L
+        require(credit == 0L || partyId != null) { "Customer needed for credit" }
+        val status = when {
+            credit == 0L -> BillStatus.PAID
+            receivedPaise == 0L -> BillStatus.CREDIT
+            else -> BillStatus.PARTIAL
+        }
+        val id = db.withTransaction {
+            val t = now()
+            val billId = dao.insertBill(
+                Bill(
+                    partyId = partyId, subtotalPaise = subtotal, roundOffPaise = roundOff, totalPaise = total,
+                    receivedPaise = receivedPaise, changePaise = change, creditPaise = credit, status = status, createdAt = t
+                )
+            )
+            dao.insertBillItems(lines.map {
+                BillItem(
+                    billId = billId, productId = it.product.id, productName = it.product.nameTa.ifBlank { it.product.nameEn },
+                    unitType = it.product.unitType, qty = it.qty, entryMode = it.mode, sellRatePaise = it.sellRate,
+                    costRatePaise = it.costRate, amountPaise = it.amount, costPaise = it.cost
+                )
+            })
+            for (l in lines) {
+                dao.insertMove(StockMove(productId = l.product.id, qtyChange = -l.qty, type = MoveType.SALE, valuePaise = l.cost, refId = billId, createdAt = t))
+                dao.addStock(l.product.id, -l.qty, t)
+            }
+            if (credit > 0 && partyId != null) {
+                dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.CREDIT, amountPaise = credit, billId = billId, note = "Bill #$billId", createdAt = t))
+            }
+            billId
+        }
+        return BillResult(id, total, receivedPaise, change, credit)
+    }
+
+    /** Cancel = reverse entries, never delete. Safe to call twice. */
+    suspend fun cancelBill(billId: Long) = db.withTransaction {
+        val b = dao.bill(billId) ?: return@withTransaction
+        if (b.status == BillStatus.CANCELLED) return@withTransaction
+        val t = now()
+        dao.setBillStatus(billId, BillStatus.CANCELLED)
+        for (i in dao.billItems(billId)) {
+            dao.insertMove(StockMove(productId = i.productId, qtyChange = i.qty, type = MoveType.CANCEL, valuePaise = i.costPaise, refId = billId, createdAt = t))
+            dao.addStock(i.productId, i.qty, t)
+        }
+        if (b.creditPaise > 0 && b.partyId != null) {
+            dao.insertLedger(LedgerEntry(partyId = b.partyId, type = LedgerType.CANCEL, amountPaise = -b.creditPaise, billId = billId, note = "Bill #$billId cancelled", createdAt = t))
+        }
+    }
+
+    // ---------------- Purchases & home use ----------------
+
+    suspend fun savePurchase(partyId: Long?, lines: List<PurchaseLine>, paidPaise: Long, updateCost: Boolean): Long {
+        require(lines.isNotEmpty()) { "Empty purchase" }
+        require(paidPaise >= 0)
+        val total = lines.sumOf { it.amount }
+        val credit = if (paidPaise < total) total - paidPaise else 0L
+        require(credit == 0L || partyId != null) { "Supplier needed for credit" }
+        return db.withTransaction {
+            val t = now()
+            val pid = dao.insertPurchase(Purchase(partyId = partyId, totalPaise = total, paidPaise = minOf(paidPaise, total), creditPaise = credit, createdAt = t))
+            val items = lines.map {
+                val rate = if (it.qty > 0) Pricing.roundDiv(it.amount * Pricing.divisor(it.product.unitType), it.qty) else 0L
+                PurchaseItem(purchaseId = pid, productId = it.product.id, qty = it.qty, costRatePaise = rate, amountPaise = it.amount)
+            }
+            dao.insertPurchaseItems(items)
+            for ((idx, i) in items.withIndex()) {
+                dao.insertMove(StockMove(productId = i.productId, qtyChange = i.qty, type = MoveType.PURCHASE, valuePaise = i.amountPaise, refId = pid, createdAt = t))
+                dao.addStock(i.productId, i.qty, t)
+                if (updateCost && i.costRatePaise > 0) {
+                    dao.setCost(i.productId, i.costRatePaise, t)
+                    dao.insertPrice(PriceHistory(productId = i.productId, costPaise = i.costRatePaise, createdAt = t))
+                    val sell = lines[idx].sellPerUnit
+                    if (sell != null && sell >= i.costRatePaise) dao.setMargin(i.productId, MarginType.FIXED, sell - i.costRatePaise, t)
+                }
+            }
+            if (credit > 0 && partyId != null) {
+                dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.CREDIT, amountPaise = credit, purchaseId = pid, note = "Purchase #$pid", createdAt = t))
+            }
+            pid
+        }
+    }
+
+    /** Taken home: stock goes down, value at cost is deducted from profit in reports. */
+    suspend fun homeUse(productId: Long, qty: Long) = db.withTransaction {
+        require(qty > 0)
+        val p = dao.product(productId) ?: return@withTransaction
+        val t = now()
+        val value = Pricing.amountFor(p.costPaise, qty, p.unitType)
+        dao.insertMove(StockMove(productId = productId, qtyChange = -qty, type = MoveType.HOME_USE, valuePaise = value, refId = null, createdAt = t))
+        dao.addStock(productId, -qty, t)
+    }
+
+    // ---------------- Parties ----------------
+
+    suspend fun addParty(name: String, phone: String, type: String): Long =
+        dao.insertParty(Party(name = name.trim(), phone = phone.trim(), type = type))
+
+    suspend fun updateParty(p: Party) = dao.updateParty(p.copy(name = p.name.trim(), phone = p.phone.trim()))
+
+    /** Money received from a customer, or paid to a supplier. */
+    suspend fun addPayment(partyId: Long, amount: Long, note: String) {
+        require(amount > 0)
+        dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.PAYMENT, amountPaise = -amount, note = note, createdAt = now()))
+    }
+
+    /** Old balance or manual credit. */
+    suspend fun addCredit(partyId: Long, amount: Long, note: String) {
+        require(amount > 0)
+        dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.OPENING, amountPaise = amount, note = note, createdAt = now()))
+    }
+
+    // ---------------- Settings ----------------
+
+    suspend fun put(k: String, v: String) = dao.putSetting(Setting(k, v))
+}

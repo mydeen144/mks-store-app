@@ -1,0 +1,184 @@
+package com.mks.store.data
+
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/*
+ * Money is always stored as paise (Long). ₹132.50 -> 13250
+ * Quantity is always stored in base units (Long): grams, ml or pieces.
+ * Rates are per 1 kg / 1 L / 1 piece.
+ */
+
+object UnitType {
+    const val WEIGHT = "WEIGHT"
+    const val VOLUME = "VOLUME"
+    const val PIECE = "PIECE"
+}
+
+object MarginType {
+    /** marginValue = basis points (250 = 2.5%) */
+    const val PERCENT = "PERCENT"
+    /** marginValue = paise per kg / L / piece */
+    const val FIXED = "FIXED"
+}
+
+object PartyType {
+    const val CUSTOMER = "CUSTOMER"
+    const val SUPPLIER = "SUPPLIER"
+}
+
+object BillStatus {
+    const val PAID = "PAID"
+    const val CREDIT = "CREDIT"
+    const val PARTIAL = "PARTIAL"
+    const val CANCELLED = "CANCELLED"
+}
+
+object EntryMode {
+    const val QTY = "QTY"
+    const val AMOUNT = "AMOUNT"
+}
+
+object MoveType {
+    const val PURCHASE = "PURCHASE"
+    const val SALE = "SALE"
+    const val HOME_USE = "HOME_USE"
+    const val ADJUST = "ADJUST"
+    const val CANCEL = "CANCEL"
+}
+
+/**
+ * Ledger amounts are signed.
+ * Customer: + means customer owes the shop more. Supplier: + means the shop owes the supplier more.
+ * Balance of a party = SUM(amountPaise).
+ */
+object LedgerType {
+    const val CREDIT = "CREDIT"
+    const val PAYMENT = "PAYMENT"
+    const val OPENING = "OPENING"
+    const val CANCEL = "CANCEL"
+}
+
+@Entity(tableName = "products", indices = [Index("isActive")])
+data class Product(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val nameTa: String,
+    val nameEn: String,
+    val aliases: String = "",
+    val unitType: String,
+    val costPaise: Long,
+    val marginType: String,
+    val marginValue: Long,
+    val minStock: Long = 0,
+    val currentStock: Long = 0,
+    val isDaily: Boolean = false,
+    val isActive: Boolean = true,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "price_history", indices = [Index("productId")])
+data class PriceHistory(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val productId: Long,
+    val costPaise: Long,
+    val createdAt: Long
+)
+
+@Entity(tableName = "parties", indices = [Index("type")])
+data class Party(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String = "",
+    val type: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class PartyBalance(
+    @Embedded val party: Party,
+    val balance: Long
+)
+
+@Entity(tableName = "bills", indices = [Index("createdAt"), Index("partyId")])
+data class Bill(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val partyId: Long?,
+    val subtotalPaise: Long,
+    val roundOffPaise: Long,
+    val totalPaise: Long,
+    val receivedPaise: Long,
+    val changePaise: Long,
+    val creditPaise: Long,
+    val status: String,
+    val createdAt: Long
+)
+
+@Entity(tableName = "bill_items", indices = [Index("billId"), Index("productId")])
+data class BillItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val billId: Long,
+    val productId: Long,
+    val productName: String,
+    val unitType: String,
+    val qty: Long,
+    val entryMode: String,
+    val sellRatePaise: Long,
+    val costRatePaise: Long,
+    val amountPaise: Long,
+    val costPaise: Long
+)
+
+@Entity(tableName = "purchases", indices = [Index("createdAt")])
+data class Purchase(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val partyId: Long?,
+    val totalPaise: Long,
+    val paidPaise: Long,
+    val creditPaise: Long,
+    val createdAt: Long
+)
+
+@Entity(tableName = "purchase_items", indices = [Index("purchaseId"), Index("productId")])
+data class PurchaseItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val purchaseId: Long,
+    val productId: Long,
+    val qty: Long,
+    val costRatePaise: Long,
+    val amountPaise: Long
+)
+
+@Entity(tableName = "stock_moves", indices = [Index("productId"), Index("createdAt"), Index("type")])
+data class StockMove(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val productId: Long,
+    val qtyChange: Long,
+    val type: String,
+    val valuePaise: Long,
+    val refId: Long?,
+    val createdAt: Long
+)
+
+@Entity(tableName = "ledger", indices = [Index("partyId"), Index("createdAt")])
+data class LedgerEntry(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val partyId: Long,
+    val type: String,
+    val amountPaise: Long,
+    val billId: Long? = null,
+    val purchaseId: Long? = null,
+    val note: String = "",
+    val createdAt: Long
+)
+
+@Entity(tableName = "settings")
+data class Setting(
+    @PrimaryKey val k: String,
+    val v: String
+)
+
+data class BillTotal(
+    val createdAt: Long,
+    val totalPaise: Long
+)

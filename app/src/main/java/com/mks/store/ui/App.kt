@@ -1,0 +1,177 @@
+package com.mks.store.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.Modifier
+import com.mks.store.MksApp
+import com.mks.store.data.CartLine
+import com.mks.store.data.Party
+import com.mks.store.data.Setting
+import com.mks.store.security.Backup
+import com.mks.store.ui.screens.BillingScreen
+import com.mks.store.ui.screens.BillsScreen
+import com.mks.store.ui.screens.CreditScreen
+import com.mks.store.ui.screens.HomeScreen
+import com.mks.store.ui.screens.HomeUseScreen
+import com.mks.store.ui.screens.LedgerScreen
+import com.mks.store.ui.screens.LockScreen
+import com.mks.store.ui.screens.PaymentScreen
+import com.mks.store.ui.screens.ProductEditScreen
+import com.mks.store.ui.screens.PurchaseScreen
+import com.mks.store.ui.screens.ReportsScreen
+import com.mks.store.ui.screens.SettingsScreen
+import com.mks.store.ui.screens.StockScreen
+import com.mks.store.ui.screens.SuccessScreen
+import com.mks.store.ui.screens.TodayPriceScreen
+
+sealed interface Screen {
+    data object Home : Screen
+    data class Billing(val voice: Boolean = false) : Screen
+    data object Payment : Screen
+    data class Success(val billId: Long, val total: Long, val received: Long, val change: Long, val credit: Long, val partyId: Long?) : Screen
+    data class Stock(val lowOnly: Boolean = false) : Screen
+    data class ProductEdit(val id: Long?) : Screen
+    data object TodayPrice : Screen
+    data object Purchase : Screen
+    data object HomeUse : Screen
+    data object Credit : Screen
+    data class Ledger(val partyId: Long) : Screen
+    data object Reports : Screen
+    data object Bills : Screen
+    data object Settings : Screen
+}
+
+class Nav(private val stack: SnapshotStateList<Screen>) {
+    val size: Int get() = stack.size
+    fun go(s: Screen) {
+        stack.add(s)
+    }
+
+    fun back() {
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+    }
+
+    fun tab(tab: Tab) {
+        val target = when (tab) {
+            Tab.HOME -> null
+            Tab.CREDIT -> Screen.Credit
+            Tab.STOCK -> Screen.Stock()
+            Tab.REPORTS -> Screen.Reports
+        }
+        resetTo(if (target == null) listOf(Screen.Home) else listOf(Screen.Home, target))
+    }
+
+    fun resetTo(screens: List<Screen>) {
+        val copy = screens.toList()
+        stack.clear()
+        stack.addAll(copy)
+    }
+}
+
+data class AppSettings(
+    val ta: Boolean,
+    val shopName: String,
+    val roundStep: Long,
+    val gramStep: Long,
+    val raw: Map<String, String>
+) {
+    companion object {
+        fun from(map: Map<String, String>) = AppSettings(
+            ta = map["lang"] != "en",
+            shopName = map["shop_name"]?.takeIf { it.isNotBlank() } ?: "MKS Store",
+            roundStep = map["round_step"]?.toLongOrNull() ?: 100L,
+            gramStep = map["gram_step"]?.toLongOrNull() ?: 5L,
+            raw = map
+        )
+    }
+}
+
+/** The bill being made. Lives above the screens so Billing -> Payment keeps it. */
+class BillingState {
+    val lines = mutableStateListOf<CartLine>()
+    var party by mutableStateOf<Party?>(null)
+    val subtotal: Long get() = lines.sumOf { it.amount }
+    fun clear() {
+        lines.clear()
+        party = null
+    }
+}
+
+@Composable
+fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit) {
+    val settingsList by rememberFlow(initial = null as List<Setting>?) { app.db.dao().observeSettings() }
+    MksTheme(dark = isSystemInDarkTheme()) {
+        val mk = LocalMk.current
+        val list = settingsList
+        Box(Modifier.fillMaxSize().background(mk.bg)) {
+            if (list != null) {
+                val settings = remember(list) { AppSettings.from(list.associate { it.k to it.v }) }
+                CompositionLocalProvider(LocalTx provides Tx(settings.ta)) {
+                    Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+                        if (locked) LockScreen(app, onUnlock) else MainNav(app, settings)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainNav(app: MksApp, s: AppSettings) {
+    val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
+    val nav = remember { Nav(stack) }
+    val billing = remember { BillingState() }
+
+    BackHandler(enabled = stack.size > 1) { nav.back() }
+
+    LaunchedEffect(Unit) { Backup.autoBackup(app) }
+    LaunchedEffect(Unit) { UpdateState.available = com.mks.store.security.Updater.check(app) }
+
+    AnimatedContent(
+        targetState = stack.last(),
+        transitionSpec = {
+            (fadeIn(tween(220)) + slideInVertically(tween(280)) { it / 14 }) togetherWith fadeOut(tween(120))
+        },
+        label = "nav"
+    ) { screen ->
+        when (screen) {
+            Screen.Home -> HomeScreen(app, s, nav)
+            is Screen.Billing -> BillingScreen(app, s, nav, billing, screen.voice)
+            Screen.Payment -> PaymentScreen(app, s, nav, billing)
+            is Screen.Success -> SuccessScreen(app, s, nav, screen)
+            is Screen.Stock -> StockScreen(app, nav, screen.lowOnly)
+            is Screen.ProductEdit -> ProductEditScreen(app, s, nav, screen.id)
+            Screen.TodayPrice -> TodayPriceScreen(app, s, nav)
+            Screen.Purchase -> PurchaseScreen(app, s, nav)
+            Screen.HomeUse -> HomeUseScreen(app, s, nav)
+            Screen.Credit -> CreditScreen(app, nav)
+            is Screen.Ledger -> LedgerScreen(app, s, nav, screen.partyId)
+            Screen.Reports -> ReportsScreen(app, nav)
+            Screen.Bills -> BillsScreen(app, nav)
+            Screen.Settings -> SettingsScreen(app, s, nav)
+        }
+    }
+}
+
+/** Saves one setting. */
+suspend fun MksApp.putSetting(k: String, v: String) = repo.put(k, v)

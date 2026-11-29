@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mks_bg">#F2F2F7</color>
+    <color name="mks_blue">#1A73E8</color>
+    <style name="Theme.MKS" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/mks_bg</item>
+    </style>
+</resources>

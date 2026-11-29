@@ -1,0 +1,312 @@
+package com.mks.store
+
+import com.mks.store.data.MarginType
+import com.mks.store.data.Product
+import com.mks.store.data.UnitType
+import com.mks.store.domain.Fmt
+import com.mks.store.domain.Parse
+import com.mks.store.domain.Pricing
+import com.mks.store.domain.VoiceParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class LogicTest {
+
+    private val dal = Product(id = 1, nameTa = "கடலைப்பருப்பு", nameEn = "Chana dal", aliases = "kadalai paruppu,கடலை பருப்பு", unitType = UnitType.WEIGHT, costPaise = 12000, marginType = MarginType.PERCENT, marginValue = 1000)
+    private val toor = Product(id = 2, nameTa = "துவரம்பருப்பு", nameEn = "Toor dal", aliases = "thuvaram paruppu", unitType = UnitType.WEIGHT, costPaise = 14000, marginType = MarginType.PERCENT, marginValue = 1000)
+    private val sugar = Product(id = 3, nameTa = "சர்க்கரை", nameEn = "Sugar", unitType = UnitType.WEIGHT, costPaise = 4200, marginType = MarginType.FIXED, marginValue = 300)
+    private val soap = Product(id = 4, nameTa = "சோப்", nameEn = "Soap", unitType = UnitType.PIECE, costPaise = 3300, marginType = MarginType.FIXED, marginValue = 200)
+    private val oil = Product(id = 5, nameTa = "கடலை எண்ணெய்", nameEn = "Groundnut oil", unitType = UnitType.VOLUME, costPaise = 17800, marginType = MarginType.PERCENT, marginValue = 700)
+    private val all = listOf(dal, toor, sugar, soap, oil)
+
+    @Test fun sellRates() {
+        assertEquals(13200L, Pricing.sellRate(12000, MarginType.PERCENT, 1000)) // 120 + 10%
+        assertEquals(4500L, Pricing.sellRate(4200, MarginType.FIXED, 300))      // 42 + ₹3
+        assertEquals(12300L, Pricing.sellRate(12000, MarginType.PERCENT, 250))  // 120 + 2.5%
+        assertEquals(10L * 100 + 1L, Pricing.sellRate(1001, MarginType.PERCENT, 0))
+    }
+
+    @Test fun amounts() {
+        assertEquals(3300L, Pricing.amountFor(13200, 250, UnitType.WEIGHT))   // ¼ kg of ₹132 = ₹33
+        assertEquals(660L, Pricing.amountFor(13200, 50, UnitType.WEIGHT))     // 50 g = ₹6.60
+        assertEquals(7000L, Pricing.amountFor(3500, 2, UnitType.PIECE))
+    }
+
+    @Test fun amountToGrams() {
+        assertEquals(76L, Pricing.qtyForAmount(1000, 13200, UnitType.WEIGHT, 1))  // ₹10 of ₹132/kg = 75.76 g
+        assertEquals(75L, Pricing.qtyForAmount(1000, 13200, UnitType.WEIGHT, 5))
+        assertEquals(80L, Pricing.qtyForAmount(1000, 13200, UnitType.WEIGHT, 10))
+        assertEquals(0L, Pricing.qtyForAmount(1000, 0, UnitType.WEIGHT, 5))
+    }
+
+    @Test fun rounding() {
+        assertEquals(10000L, Pricing.roundBill(9960, 100))
+        assertEquals(9900L, Pricing.roundBill(9940, 100))
+        assertEquals(9950L, Pricing.roundBill(9940, 50))
+        assertEquals(9941L, Pricing.roundBill(9941, 1))
+        assertEquals(-2L, Pricing.roundDiv(-5, 3))
+    }
+
+    @Test fun formatting() {
+        assertEquals("₹132", Fmt.rupees(13200))
+        assertEquals("₹6.60", Fmt.rupees(660))
+        assertEquals("₹1,23,456.05", Fmt.rupees(12345605))
+        assertEquals("250 g", Fmt.qty(250, UnitType.WEIGHT))
+        assertEquals("1.25 kg", Fmt.qty(1250, UnitType.WEIGHT))
+        assertEquals("2 L", Fmt.qty(2000, UnitType.VOLUME))
+        assertEquals("132.5", Fmt.moneyInput(13250))
+    }
+
+    @Test fun parsing() {
+        assertEquals(13250L, Parse.money("132.5"))
+        assertEquals(1000L, Parse.money("₹10"))
+        assertNull(Parse.money("abc"))
+        assertNull(Parse.money("-5"))
+        assertEquals(1250L, Parse.decimal("1.25", 1000))
+        assertEquals(250L, Parse.percentBp("2.5"))
+    }
+
+    @Test fun voiceTamilQuarterKilo() {
+        val r = VoiceParser.parse("கடலைப்பருப்பு கால் கிலோ", all)
+        assertEquals(dal, r.product)
+        assertEquals(VoiceParser.Kind.QTY, r.kind)
+        assertEquals(250L, r.qty)
+    }
+
+    @Test fun voiceGrams() {
+        val r = VoiceParser.parse("kadalai paruppu 250 grams", all)
+        assertEquals(dal, r.product)
+        assertEquals(250L, r.qty)
+        val r2 = VoiceParser.parse("250g சர்க்கரை", all)
+        assertEquals(sugar, r2.product)
+        assertEquals(250L, r2.qty)
+    }
+
+    @Test fun voiceAmountTamil() {
+        val r = VoiceParser.parse("பத்து ரூபாய்க்கு கடலைப்பருப்பு", all)
+        assertEquals(dal, r.product)
+        assertEquals(VoiceParser.Kind.AMOUNT, r.kind)
+        assertEquals(1000L, r.amount)
+        val r2 = VoiceParser.parse("10 ரூபாய்க்கு துவரம்பருப்பு", all)
+        assertEquals(toor, r2.product)
+        assertEquals(1000L, r2.amount)
+    }
+
+    @Test fun voiceAmountEnglish() {
+        val r = VoiceParser.parse("20 rs sugar", all)
+        assertEquals(sugar, r.product)
+        assertEquals(2000L, r.amount)
+        val r2 = VoiceParser.parse("₹50 chana dal", all)
+        assertEquals(dal, r2.product)
+        assertEquals(5000L, r2.amount)
+        val r3 = VoiceParser.parse("rs 30 toor dal", all)
+        assertEquals(toor, r3.product)
+        assertEquals(3000L, r3.amount)
+    }
+
+    @Test fun voiceFractions() {
+        assertEquals(500L, VoiceParser.parse("சர்க்கரை அரை கிலோ", all).qty)
+        assertEquals(500L, VoiceParser.parse("சர்க்கரை அரை", all).qty)
+        assertEquals(1500L, VoiceParser.parse("ஒன்றரை கிலோ சர்க்கரை", all).qty)
+        assertEquals(250L, VoiceParser.parse("1/4 kg sugar", all).qty)
+        assertEquals(750L, VoiceParser.parse("முக்கால் கிலோ துவரம்பருப்பு", all).qty)
+        assertEquals(1000L, VoiceParser.parse("ஒரு கிலோ சர்க்கரை", all).qty)
+    }
+
+    @Test fun voicePiecesAndLitres() {
+        val r = VoiceParser.parse("சோப் 2", all)
+        assertEquals(soap, r.product)
+        assertEquals(2L, r.qty)
+        val r2 = VoiceParser.parse("கடலை எண்ணெய் அரை லிட்டர்", all)
+        assertEquals(oil, r2.product)
+        assertEquals(500L, r2.qty)
+    }
+
+    @Test fun voiceAmbiguous() {
+        val r = VoiceParser.parse("பருப்பு 100", all)
+        assertEquals(VoiceParser.Kind.AMBIGUOUS, r.kind)
+    }
+
+    @Test fun voiceTamilCompoundNumber() {
+        val r = VoiceParser.parse("இருநூறு ஐம்பது கிராம் சர்க்கரை", all)
+        assertEquals(250L, r.qty)
+        val r2 = VoiceParser.parse("இருபது ரூபாய்க்கு சர்க்கரை", all)
+        assertEquals(2000L, r2.amount)
+    }
+
+    @Test fun voiceSplit() {
+        val parts = VoiceParser.splitItems("அரை கிலோ சர்க்கரை, 10 ரூபா கடலைப்பருப்பு")
+        assertEquals(2, parts.size)
+    }
+
+    private val brinjal = Product(id = 6, nameTa = "கத்திரிக்காய்", nameEn = "Brinjal", aliases = "kathirikai", unitType = UnitType.WEIGHT, costPaise = 0, marginType = MarginType.PERCENT, marginValue = 2000)
+
+    @Test fun lotRate() {
+        assertEquals(4000L, Pricing.rateFromLot(10000, 2500, UnitType.WEIGHT))   // 2.5 kg ₹100 -> ₹40/kg
+        assertEquals(3300L, Pricing.rateFromLot(39600, 12, UnitType.PIECE))      // 12 soaps ₹396 -> ₹33 each
+        assertEquals(0L, Pricing.rateFromLot(10000, 0, UnitType.WEIGHT))
+        // ₹40 + 20% = ₹48/kg, ₹10 -> 208 g -> 210 g with 5 g step
+        val sell = Pricing.sellRate(4000, MarginType.PERCENT, 2000)
+        assertEquals(4800L, sell)
+        assertEquals(210L, Pricing.qtyForAmount(1000, sell, UnitType.WEIGHT, 5))
+    }
+
+    @Test fun voiceLot() {
+        val list = all + brinjal
+        val r = VoiceParser.parse("கத்திரிக்காய் 2.5 கிலோ 100 ரூபா", list)
+        assertEquals(brinjal, r.product)
+        assertEquals(VoiceParser.Kind.LOT, r.kind)
+        assertEquals(2500L, r.qty)
+        assertEquals(10000L, r.amount)
+        val r2 = VoiceParser.parse("100 rupees 2.5 kg brinjal", list)
+        assertEquals(VoiceParser.Kind.LOT, r2.kind)
+        assertEquals(2500L, r2.qty)
+        assertEquals(10000L, r2.amount)
+        val r3 = VoiceParser.parse("கால் கிலோ 10 ரூபாய் சர்க்கரை", list)
+        assertEquals(VoiceParser.Kind.LOT, r3.kind)
+        assertEquals(250L, r3.qty)
+        val r4 = VoiceParser.parse("சோப் 12 396 ரூபா", list)
+        assertEquals(VoiceParser.Kind.LOT, r4.kind)
+        assertEquals(12L, r4.qty)
+    }
+
+    @Test fun voiceNewItem() {
+        val r = VoiceParser.parse("கத்திரிக்காய் 2.5 கிலோ 100 ரூபா", all)
+        assertNull(r.product)
+        assertEquals(VoiceParser.Kind.LOT, r.kind)
+        assertEquals("கத்திரிக்காய்", r.name)
+        assertEquals(UnitType.WEIGHT, r.heardUnit)
+        assertEquals(2500L, r.qty)
+    }
+
+    @Test fun voiceItemDetails() {
+        val a = VoiceParser.parseItem("கத்திரிக்காய் 2.5 கிலோ 100 ரூபா லாபம் 20 சதவீதம்")
+        assertEquals("கத்திரிக்காய்", a.name)
+        assertEquals(UnitType.WEIGHT, a.unitType)
+        assertEquals(4000L, a.costPerUnit)
+        assertEquals(2000L, a.marginBp)
+        val b = VoiceParser.parseItem("தக்காளி கிலோ 30 ரூபா லாபம் 5 ரூபா")
+        assertEquals("தக்காளி", b.name)
+        assertEquals(3000L, b.costPerUnit)
+        assertEquals(500L, b.marginFixed)
+        assertNull(b.marginBp)
+        val c = VoiceParser.parseItem("sugar 1 kg 42 rupees 10%")
+        assertEquals("சர்க்கரை", c.name)
+        assertEquals("Sugar", c.nameEn)
+        assertEquals(4200L, c.costPerUnit)
+        assertEquals(1000L, c.marginBp)
+        val d = VoiceParser.parseItem("கடலை எண்ணெய் 1 லிட்டர் 178 ரூபா லாபம் 7")
+        assertEquals(UnitType.VOLUME, d.unitType)
+        assertEquals(17800L, d.costPerUnit)
+        assertEquals(700L, d.marginBp)
+        val e = VoiceParser.parseItem("பிஸ்கட்")
+        assertEquals("பிஸ்கட்", e.name)
+        assertNull(e.costPerUnit)
+    }
+
+    @Test fun voiceSellingPrice() {
+        val a = VoiceParser.parseItem("கத்திரிக்காய் 2.5 கிலோ 100 ரூபா விக்கிற விலை 120 ரூபா")
+        assertEquals("கத்திரிக்காய்", a.name)
+        assertEquals(4000L, a.costPerUnit)
+        assertEquals(4800L, a.sellPerUnit)
+        val b = VoiceParser.parseItem("brinjal 2.5 kg 100 rupees selling price 120")
+        assertEquals(4000L, b.costPerUnit)
+        assertEquals(4800L, b.sellPerUnit)
+        val c = VoiceParser.parseItem("தக்காளி கிலோ 30 ரூபா விற்பனை 40 ரூபா")
+        assertEquals(3000L, c.costPerUnit)
+        assertEquals(4000L, c.sellPerUnit)
+        val h = VoiceParser.understand("கத்திரிக்காய் 2.5 கிலோ 100 ரூபா விக்கிற விலை 120", all + brinjal)
+        assertEquals(brinjal, h.product)
+        assertEquals(10000L, h.cost)
+        assertEquals(12000L, h.sell)
+    }
+
+    /** The owner's real sentence and many other ways of saying the same thing. */
+    @Test fun voiceSpokenStyles() {
+        val sentences = listOf(
+            "கத்திரிக்காய் நம்ம வந்து வைக்கணும் இரண்டரைக் கிலோ 250 ரூபாய் நம்ம வந்து 300 ரூபாய்க்கு விற்கணும்",
+            "கத்திரிக்காய் இரண்டரை கிலோ 250 ரூபாய் 300 ரூபாய்க்கு விக்கணும்",
+            "இரண்டரை கிலோ கத்திரிக்காய் 250 ரூபாய்க்கு வாங்கினேன் 300 ரூபாய்க்கு விக்கணும்",
+            "கத்திரிக்காய் 2.5 கிலோ 250 ரூபா அத 300 ரூபாக்கு விக்கணும்",
+            "அப்போ கத்திரிக்காய் வந்து இரண்டரை கிலோ 250 ரூபாய் சரியா விக்கிற விலை 300",
+            "kathirikai 2.5 kg 250 rupees sell 300",
+            "கத்திரிக்காய் 2.5 கிலோ 250 ரூபாய் 300 ரூபாய்",
+            "300 ரூபாய்க்கு விக்கணும் கத்திரிக்காய் இரண்டரை கிலோ 250 ரூபாய்க்கு வாங்கினது"
+        )
+        for (t in sentences) {
+            val a = VoiceParser.parseItem(t)
+            assertEquals("name: $t", "கத்திரிக்காய்", a.name)
+            assertEquals("unit: $t", UnitType.WEIGHT, a.unitType)
+            assertEquals("cost: $t", 10000L, a.costPerUnit)
+            assertEquals("sell: $t", 12000L, a.sellPerUnit)
+        }
+    }
+
+    @Test fun voiceOnlyCostThenAskSell() {
+        val a = VoiceParser.parseItem("நம்ம கத்திரிக்காய் இரண்டரைக் கிலோ 250 ரூபாய்")
+        assertEquals("கத்திரிக்காய்", a.name)
+        assertEquals(10000L, a.costPerUnit)
+        assertNull(a.sellPerUnit)
+        assertEquals(2500L, a.qty)
+        // follow-up answer "300" for the same 2.5 kg -> ₹120 per kg
+        assertEquals(12000L to 2500L, VoiceParser.priceAnswer("300", 2500, UnitType.WEIGHT))
+        assertEquals(12000L to 2500L, VoiceParser.priceAnswer("முன்னூறு ரூபாய்", 2500, UnitType.WEIGHT))
+        assertEquals(12000L to 1000L, VoiceParser.priceAnswer("கிலோ 120 ரூபாய்", 2500, UnitType.WEIGHT))
+    }
+
+    @Test fun voicePerUnitPrices() {
+        fun chk(t: String, name: String, cost: Long?, sell: Long?) {
+            val a = VoiceParser.parseItem(t)
+            assertEquals("name: $t", name, a.name)
+            assertEquals("cost: $t", cost, a.costPerUnit)
+            assertEquals("sell: $t", sell, a.sellPerUnit)
+        }
+        chk("தக்காளி வந்து அஞ்சு கிலோ 150 ரூபாய் கிலோ 40 ரூபாய்க்கு விக்கணும்", "தக்காளி", 3000L, 4000L)
+        chk("உருளைக்கிழங்கு மூட்டை 25 கிலோ 750 ரூபாய் 35 ரூபாய்க்கு கிலோ விக்கணும்", "உருளைக்கிழங்கு", 3000L, 3500L)
+        chk("முட்டை 30 210 ரூபாய் ஒன்னு 8 ரூபாய்", "முட்டை", 700L, 800L)
+        chk("sugar 50 kg bag 2100 rupees sell 46 per kg", "சர்க்கரை", 4200L, 4600L)
+        chk("சின்ன வெங்காயம் அரை கிலோ 40", "சின்ன வெங்காயம்", 8000L, null)
+        chk("கடலை எண்ணெய் ஒரு லிட்டர் 180 ரூபாய் 200 ரூபாய்க்கு விற்கணும்", "கடலை எண்ணெய்", 18000L, 20000L)
+        chk("அப்போ வந்து பீன்ஸ் ஒன்றரை கிலோ நூத்தி இருபது ரூபாய்", "பீன்ஸ்", 8000L, null)
+        chk("வெங்காயம் பத்து கிலோ முன்னூத்தம்பது ரூபாய்", "வெங்காயம்", 3500L, null)
+    }
+
+    @Test fun voiceNewItemNotInDictionary() {
+        val a = VoiceParser.parseItem("நம்ம வந்து ஹார்லிக்ஸ் 2 பாக்கெட் 500 ரூபாய்")
+        assertEquals("ஹார்லிக்ஸ்", a.name)
+        assertEquals(UnitType.PIECE, a.unitType)
+        assertEquals(25000L, a.costPerUnit)
+    }
+
+    @Test fun billingStyles() {
+        val list = all + brinjal
+        val r = VoiceParser.parse("அக்கா ஒரு அரைக் கிலோ சர்க்கரை குடுங்க", list)
+        assertEquals(sugar, r.product)
+        assertEquals(500L, r.qty)
+        val r2 = VoiceParser.parse("பத்து ரூபாய்க்கு துவரம் பருப்பு போடுங்க", list)
+        assertEquals(toor, r2.product)
+        assertEquals(1000L, r2.amount)
+        val r3 = VoiceParser.parse("ரெண்டு சோப்பு", list)
+        assertEquals(soap, r3.product)
+        assertEquals(2L, r3.qty)
+        val r4 = VoiceParser.parse("கால்க் கிலோ கத்திரிக்காய்", list)
+        assertEquals(brinjal, r4.product)
+        assertEquals(250L, r4.qty)
+    }
+
+    @Test fun updateReleaseParsing() {
+        val json = """{"tag_name": "build-12", "assets": [{"name": "MKS-Store.apk",
+            "browser_download_url": "https://github.com/mydeen144/mks-store-app/releases/download/build-12/MKS-Store.apk"}]}"""
+        val u = com.mks.store.security.Updater.parseRelease(json)
+        assertEquals(12L, u?.build)
+        assertEquals("https://github.com/mydeen144/mks-store-app/releases/download/build-12/MKS-Store.apk", u?.apkUrl)
+        assertNull(com.mks.store.security.Updater.parseRelease("{\"tag_name\": \"v1\"}"))
+    }
+
+    @Test fun matchTypos() {
+        assertEquals(dal, VoiceParser.match("kadala paruppu", all))
+        assertEquals(sugar, VoiceParser.match("sugar", all))
+        assertNull(VoiceParser.match("xyz", all))
+    }
+}

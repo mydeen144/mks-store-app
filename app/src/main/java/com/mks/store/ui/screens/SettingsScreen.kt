@@ -1,0 +1,324 @@
+package com.mks.store.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mks.store.MksApp
+import com.mks.store.domain.Fmt
+import com.mks.store.security.Backup
+import com.mks.store.security.Bio
+import com.mks.store.security.WrongPasswordException
+import com.mks.store.ui.AppSettings
+import com.mks.store.ui.DialogTitle
+import com.mks.store.ui.Header
+import com.mks.store.ui.Label
+import com.mks.store.ui.LocalMk
+import com.mks.store.ui.LocalTx
+import com.mks.store.ui.MkCard
+import com.mks.store.ui.MkDialog
+import com.mks.store.ui.MkField
+import com.mks.store.ui.Nav
+import com.mks.store.ui.PillButton
+import com.mks.store.ui.Segmented
+import com.mks.store.ui.putSetting
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var shopName by remember { mutableStateOf(s.shopName) }
+    var bio by remember { mutableStateOf(app.secure.bioEnabled) }
+    val bioAvailable = remember { Bio.available(ctx) }
+    var pinDialog by remember { mutableStateOf(false) }
+    var pwdDialog by remember { mutableStateOf(false) }
+    var restoreUri by remember { mutableStateOf<Uri?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var hasPwd by remember { mutableStateOf(app.secure.backupPassword() != null) }
+
+    fun toast(m: String) = Toast.makeText(ctx, m, Toast.LENGTH_LONG).show()
+
+    fun runBackup(uri: Uri) {
+        val pwd = app.secure.backupPassword()
+        if (pwd == null) { pwdDialog = true; return }
+        busy = true
+        scope.launch {
+            try {
+                Backup.export(app, uri, pwd)
+                app.putSetting("last_backup", System.currentTimeMillis().toString())
+                app.putSetting("backup_error", "")
+                toast(t("Backup ஆச்சு", "Backup done"))
+            } catch (e: Exception) {
+                toast(t("Backup ஆகல: ", "Backup failed: ") + e.javaClass.simpleName)
+            }
+            busy = false
+        }
+    }
+
+    val createDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) {
+            try {
+                ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            } catch (e: Exception) { }
+            scope.launch { app.putSetting("backup_uri", uri.toString()) }
+            runBackup(uri)
+        }
+    }
+    val openDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) restoreUri = uri
+    }
+
+    val lastBackup = s.raw["last_backup"]?.toLongOrNull()
+    val backupUri = s.raw["backup_uri"]?.takeIf { it.isNotBlank() }
+    val backupError = s.raw["backup_error"]?.takeIf { it.isNotBlank() }
+
+    Column(Modifier.fillMaxSize()) {
+        Header(t("Settings", "Settings"), onBack = { nav.back() })
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
+            Section(t("மொழி", "Language")) {
+                Segmented(listOf("தமிழ்", "English"), if (s.ta) 0 else 1, { i -> scope.launch { app.putSetting("lang", if (i == 0) "ta" else "en") } })
+            }
+
+            Section(t("கடை", "Shop")) {
+                MkField(shopName, { shopName = it }, t("கடை பெயர்", "Shop name"))
+                Spacer(Modifier.height(8.dp))
+                PillButton(t("பெயர் சேமி", "Save name"), onClick = { scope.launch { app.putSetting("shop_name", shopName.trim()); toast(t("சேமிச்சாச்சு", "Saved")) } },
+                    enabled = shopName.isNotBlank() && shopName.trim() != s.shopName, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+            }
+
+            Section(t("பில் மொத்தம் round off", "Round bill total")) {
+                val opts = listOf(1L, 50L, 100L)
+                Segmented(listOf(t("இல்லை", "None"), t("50 பைசா", "50 paise"), "₹1"), opts.indexOf(s.roundStep).coerceAtLeast(0), { i -> scope.launch { app.putSetting("round_step", opts[i].toString()) } })
+            }
+
+            Section(t("₹-க்கு கொடுக்கும்போது கிராம் round", "Grams rounding for ₹ sales")) {
+                val opts = listOf(1L, 5L, 10L)
+                Segmented(listOf("1 g", "5 g", "10 g"), opts.indexOf(s.gramStep).coerceAtLeast(0), { i -> scope.launch { app.putSetting("gram_step", opts[i].toString()) } })
+            }
+
+            Section(t("பாதுகாப்பு", "Security")) {
+                if (bioAvailable) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("Fingerprint-ல திற", "Unlock with fingerprint"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = bio, onCheckedChange = { bio = it; app.secure.bioEnabled = it })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                PillButton(t("PIN மாற்று", "Change PIN"), onClick = { pinDialog = true }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+            }
+
+            Section(t("Backup (Google Drive)", "Backup (Google Drive)")) {
+                Label(
+                    when {
+                        lastBackup != null -> t("கடைசி backup: ", "Last backup: ") + Fmt.dateTime(lastBackup)
+                        else -> t("இன்னும் backup பண்ணல", "No backup yet")
+                    }
+                )
+                if (backupError != null) Text(t("கடைசி auto backup ஆகல: ", "Last auto backup failed: ") + backupError, color = mk.dangerText, fontSize = 14.sp)
+                Label(t(
+                    "\"Backup இடம் தேர்வு\" தட்டி Google Drive-ஐ தேர்ந்தெடுங்க. அப்புறம் தினமும் app திறக்கும்போது தானா backup ஆகும். Backup password-ஆல பூட்டப்பட்டிருக்கும்.",
+                    "Tap \"Choose backup place\" and pick Google Drive. After that it backs up automatically once a day when the app opens. The file is locked with your backup password."
+                ))
+                Spacer(Modifier.height(8.dp))
+                PillButton(
+                    if (hasPwd) t("Backup password மாற்று", "Change backup password") else t("Backup password வை", "Set backup password"),
+                    onClick = { pwdDialog = true }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                PillButton(
+                    t("Backup இடம் தேர்வு", "Choose backup place"),
+                    onClick = {
+                        if (!hasPwd) pwdDialog = true
+                        else createDoc.launch("MKS_Store_backup_" + SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date()) + ".mksb")
+                    },
+                    icon = Icons.Filled.Backup, height = 52.dp, fontSize = 15, modifier = Modifier.fillMaxWidth()
+                )
+                if (backupUri != null) {
+                    Spacer(Modifier.height(8.dp))
+                    PillButton(t("இப்போ backup பண்ணு", "Back up now"), onClick = { runBackup(Uri.parse(backupUri)) }, enabled = !busy,
+                        color = mk.primaryBg, textColor = mk.primary, height = 52.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+                }
+                Spacer(Modifier.height(8.dp))
+                PillButton(
+                    t("Backup-ல இருந்து எடு", "Restore from backup"),
+                    onClick = { openDoc.launch(arrayOf("*/*")) },
+                    icon = Icons.Filled.Restore, color = mk.dangerBg, textColor = mk.dangerText, height = 52.dp, fontSize = 15, modifier = Modifier.fillMaxWidth()
+                )
+                if (busy) {
+                    Spacer(Modifier.height(8.dp))
+                    CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+                }
+            }
+
+            Section(t("App update", "App update")) {
+                val build = remember { com.mks.store.security.Updater.currentBuild(ctx) }
+                Label(t("இப்போ இருக்கிறது: build $build", "Installed: build $build"))
+                Spacer(Modifier.height(8.dp))
+                if (com.mks.store.ui.UpdateState.available != null) {
+                    com.mks.store.ui.UpdateCard()
+                } else {
+                    var checking by remember { mutableStateOf(false) }
+                    PillButton(
+                        if (checking) t("பார்க்குது…", "Checking…") else t("புது version இருக்கான்னு பார்", "Check for update"),
+                        enabled = !checking, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            checking = true
+                            scope.launch {
+                                val u = com.mks.store.security.Updater.check(ctx)
+                                com.mks.store.ui.UpdateState.available = u
+                                checking = false
+                                if (u == null) toast(t("இதுதான் புது version", "You have the latest version"))
+                            }
+                        }
+                    )
+                }
+            }
+
+            Label(t("MKS Store · Data உங்க phone-ல மட்டும் · Internet update பார்க்க மட்டும்", "MKS Store · Data stays on your phone · Internet only to check updates"), Modifier.padding(bottom = 16.dp))
+        }
+    }
+
+    if (pinDialog) {
+        ChangePinDialog(app, onDone = { pinDialog = false; toast(t("PIN மாத்தியாச்சு", "PIN changed")) }, onDismiss = { pinDialog = false })
+    }
+    if (pwdDialog) {
+        BackupPasswordDialog(onDismiss = { pwdDialog = false }) { pwd ->
+            app.secure.setBackupPassword(pwd)
+            hasPwd = true
+            pwdDialog = false
+            toast(t("Password வச்சாச்சு. இதை எங்காவது எழுதி வையுங்க!", "Password set. Write it down somewhere safe!"))
+        }
+    }
+    restoreUri?.let { uri ->
+        RestoreDialog(onDismiss = { restoreUri = null }) { pwd, setError ->
+            busy = true
+            scope.launch {
+                try {
+                    Backup.restore(app, uri, pwd)
+                    withContext(Dispatchers.Main) { Backup.restartApp(ctx) }
+                } catch (e: WrongPasswordException) {
+                    setError(t("தவறான password", "Wrong password")); busy = false
+                } catch (e: Exception) {
+                    setError(t("இது சரியான backup file இல்ல", "This is not a valid backup file")); busy = false
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val mk = LocalMk.current
+    MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+        Text(title, color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 10.dp))
+        content()
+    }
+}
+
+@Composable
+private fun ChangePinDialog(app: MksApp, onDone: () -> Unit, onDismiss: () -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val scope = rememberCoroutineScope()
+    var old by remember { mutableStateOf("") }
+    var new1 by remember { mutableStateOf("") }
+    var new2 by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    MkDialog(onDismiss) {
+        DialogTitle(t("PIN மாற்று", "Change PIN"))
+        MkField(old, { old = it.filter(Char::isDigit).take(4) }, t("பழைய PIN", "Old PIN"), keyboard = KeyboardType.NumberPassword)
+        Spacer(Modifier.height(8.dp))
+        MkField(new1, { new1 = it.filter(Char::isDigit).take(4) }, t("புது PIN (4 இலக்கம்)", "New PIN (4 digits)"), keyboard = KeyboardType.NumberPassword)
+        Spacer(Modifier.height(8.dp))
+        MkField(new2, { new2 = it.filter(Char::isDigit).take(4) }, t("புது PIN மறுபடி", "New PIN again"), keyboard = KeyboardType.NumberPassword)
+        if (error.isNotEmpty()) Text(error, color = mk.dangerText, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(14.dp))
+        PillButton(t("மாற்று", "Change"), enabled = old.length == 4 && new1.length == 4 && new2.length == 4, modifier = Modifier.fillMaxWidth(), onClick = {
+            if (new1 != new2) { error = t("புது PIN பொருந்தல", "New PINs don't match"); return@PillButton }
+            scope.launch {
+                val ok = withContext(Dispatchers.Default) { app.secure.checkPin(old) }
+                if (!ok) { error = t("பழைய PIN தவறு", "Old PIN is wrong"); return@launch }
+                withContext(Dispatchers.Default) { app.secure.setPin(new1) }
+                onDone()
+            }
+        })
+    }
+}
+
+@Composable
+private fun BackupPasswordDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    var p1 by remember { mutableStateOf("") }
+    var p2 by remember { mutableStateOf("") }
+    val ok = p1.length >= 6 && p1 == p2
+    MkDialog(onDismiss) {
+        DialogTitle(t("Backup password", "Backup password"))
+        Label(t("குறைஞ்சது 6 எழுத்து. Phone தொலைஞ்சா புது phone-ல backup எடுக்க இது வேணும்.", "At least 6 characters. You need it to restore on a new phone."))
+        Spacer(Modifier.height(10.dp))
+        MkField(p1, { p1 = it }, t("Password", "Password"), keyboard = KeyboardType.Password)
+        Spacer(Modifier.height(8.dp))
+        MkField(p2, { p2 = it }, t("மறுபடி", "Again"), keyboard = KeyboardType.Password)
+        if (p2.isNotEmpty() && p1 != p2) Text(t("பொருந்தல", "Doesn't match"), color = mk.dangerText, fontSize = 14.sp)
+        Spacer(Modifier.height(14.dp))
+        PillButton(t("சேமி", "Save"), onClick = { if (ok) onSave(p1) }, enabled = ok, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun RestoreDialog(onDismiss: () -> Unit, onRestore: (String, (String) -> Unit) -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    var pwd by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    MkDialog(onDismiss) {
+        DialogTitle(t("Backup-ல இருந்து எடு", "Restore backup"))
+        Text(t("இப்போ இருக்கிற எல்லா data-வும் backup data-வால மாறிடும்.", "All current data will be replaced by the backup."), color = mk.dangerText, fontSize = 15.sp)
+        Spacer(Modifier.height(10.dp))
+        MkField(pwd, { pwd = it; error = "" }, t("Backup password", "Backup password"), keyboard = KeyboardType.Password)
+        if (error.isNotEmpty()) Text(error, color = mk.dangerText, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(14.dp))
+        PillButton(t("எடு", "Restore"), onClick = { onRestore(pwd) { error = it } }, enabled = pwd.isNotEmpty(), color = mk.danger, modifier = Modifier.fillMaxWidth())
+    }
+}
