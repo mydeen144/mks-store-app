@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +20,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Mic
@@ -46,15 +50,12 @@ import com.mks.store.data.Product
 import com.mks.store.domain.Days
 import com.mks.store.domain.Fmt
 import com.mks.store.ui.AppSettings
-import com.mks.store.ui.BottomNav
 import com.mks.store.ui.IconBtn
-import com.mks.store.ui.Label
 import com.mks.store.ui.LocalMk
 import com.mks.store.ui.LocalTx
 import com.mks.store.ui.MkCard
 import com.mks.store.ui.MoneyCounter
 import com.mks.store.ui.Nav
-import com.mks.store.ui.PillButton
 import com.mks.store.ui.Screen
 import com.mks.store.ui.Tab
 import com.mks.store.ui.bounceClick
@@ -83,134 +84,203 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val low by rememberFlow(initial = emptyList<Product>()) { dao.observeLowStock() }
     val noPrice by rememberFlow(initial = 0) { dao.observeMissingPriceCount() }
 
+    val creditGiven by rememberFlow(initial = 0L) { dao.observeCreditGiven(start, end) }
+    val week = remember { Days.week() }
+    val weekTotals by rememberFlow(initial = emptyList<com.mks.store.data.BillTotal>()) { dao.observeBillTotals(week.first, week.second) }
+    val wMargin by rememberFlow(initial = 0L) { dao.observeItemMargin(week.first, week.second) }
+    val wRound by rememberFlow(initial = 0L) { dao.observeRoundOff(week.first, week.second) }
+    val wHome by rememberFlow(initial = 0L) { dao.observeHomeUse(week.first, week.second) }
+
     val profit = margin + roundOff - homeUse
     val cashIn = cashSales + collected
-
-    Column(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
-        ) {
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Label(t("வணக்கம்", "Welcome"))
-                    Text(s.shopName, color = mk.text, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconBtn(Icons.Filled.Settings, "Settings", { nav.go(Screen.Settings) })
-            }
-
-            com.mks.store.ui.UpdateCard(Modifier.padding(bottom = 10.dp))
-
-            // Hero
-            MkCard(
-                modifier = Modifier.fillMaxWidth().riseIn(),
-                color = mk.primary,
-                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp, bottomEnd = 32.dp, bottomStart = 12.dp),
-                padding = 22.dp,
-                onClick = { nav.go(Screen.Bills) }
-            ) {
-                Text(t("இன்றைய விற்பனை", "Today's sales"), color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp)
-                MoneyCounter(sales, TextStyle(fontSize = 44.sp, fontWeight = FontWeight.Bold), Color.White)
-                Text(
-                    t("$count பில்கள்", "$count bills"),
-                    color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Tile(t("லாபம்", "Profit"), profit, mk.successText, null, Modifier.weight(1f).riseIn(60), mk.card) { nav.go(Screen.Reports) }
-                Tile(t("கையில் வந்த பணம்", "Cash in"), cashIn, mk.text, null, Modifier.weight(1f).riseIn(100), mk.card) { nav.go(Screen.Reports) }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Tile(t("வர வேண்டியது", "To receive"), receivable, mk.warningText, t("$recvCount பேர்", "$recvCount people"), Modifier.weight(1f).riseIn(140), mk.warningBg) { nav.tab(Tab.CREDIT) }
-                Tile(t("கொடுக்க வேண்டியது", "To pay"), payable, mk.dangerText, t("$payCount supplier", "$payCount suppliers"), Modifier.weight(1f).riseIn(180), mk.dangerBg) { nav.tab(Tab.CREDIT) }
-            }
-
-            if (low.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                MkCard(Modifier.fillMaxWidth().riseIn(220), onClick = { nav.go(Screen.Stock(lowOnly = true)) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(mk.warningBg), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Warning, contentDescription = null, tint = mk.warning)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(t("${low.size} பொருள் குறைவா இருக்கு", "${low.size} items running low"), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                low.take(3).joinToString(" · ") { (if (t.ta) it.nameTa.ifBlank { it.nameEn } else it.nameEn.ifBlank { it.nameTa }) + " " + Fmt.qty(it.currentStock, it.unitType) },
-                                color = mk.sub, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = mk.sub)
-                    }
-                }
-            }
-
-            if (noPrice > 0) {
-                Spacer(Modifier.height(10.dp))
-                MkCard(Modifier.fillMaxWidth().riseIn(240), onClick = { nav.go(Screen.TodayPrice(missingOnly = true)) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(mk.primaryBg), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.LocalOffer, contentDescription = null, tint = mk.primary)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(t("$noPrice பொருளுக்கு விலை போடணும்", "$noPrice items need a price"), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            Text(t("தட்டி, voice-ல விலை சொல்லுங்க", "Tap and say the prices"), color = mk.sub, fontSize = 14.sp)
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = mk.sub)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuickAction(Icons.Filled.ShoppingCart, t("சரக்கு வாங்கினது", "Purchase"), Modifier.weight(1f)) { nav.go(Screen.Purchase) }
-                QuickAction(Icons.Filled.LocalOffer, t("இன்றைய விலை", "Today's price"), Modifier.weight(1f)) { nav.go(Screen.TodayPrice()) }
-                QuickAction(Icons.Filled.Kitchen, t("வீட்டுக்கு", "Home use"), Modifier.weight(1f)) { nav.go(Screen.HomeUse) }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton(
-                    text = t("புது பில்", "New bill"),
-                    onClick = { nav.go(Screen.Billing()) },
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.Add,
-                    height = 64.dp,
-                    fontSize = 19
-                )
-                Box(
-                    Modifier.size(64.dp).clip(CircleShape).background(mk.primaryBg).bounceClick { nav.go(Screen.Billing(voice = true)) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.Mic, contentDescription = t("பேசி பில் போடு", "Voice bill"), tint = mk.primary, modifier = Modifier.size(28.dp))
-                }
-            }
-            Spacer(Modifier.height(16.dp))
+    val weekProfit = wMargin + wRound - wHome
+    // sales per day, oldest first, last one is today
+    val days = remember(weekTotals) {
+        (0 until 7).map { i ->
+            val ds = Days.addDays(week.first, i)
+            val de = Days.addDays(ds, 1)
+            ds to weekTotals.filter { it.createdAt in ds until de }.sumOf { it.totalPaise }
         }
-        BottomNav(Tab.HOME) { nav.tab(it) }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.mks.store.ui.MksMark(44.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(s.shopName, color = mk.text, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(todayLabel(t.ta), color = mk.sub, fontSize = 13.sp)
+            }
+            IconBtn(Icons.Filled.Settings, "Settings", { nav.go(Screen.Settings) })
+        }
+
+        com.mks.store.ui.UpdateCard()
+
+        // Today
+        MkCard(
+            modifier = Modifier.fillMaxWidth().riseIn(),
+            color = mk.primary, shape = RoundedCornerShape(26.dp), padding = 18.dp,
+            onClick = { nav.go(Screen.Bills) }
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(t("இன்றைய விற்பனை", "Today's sales"), color = Color.White.copy(alpha = 0.9f), fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(
+                    t("$count பில்", "$count bills"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.18f)).padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            MoneyCounter(sales, TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Black), Color.White)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Mini(t("லாபம்", "Profit"), profit, Modifier.weight(1f))
+                Mini(t("கையில் வந்தது", "Cash in"), cashIn, Modifier.weight(1f))
+                Mini(t("கடன் போனது", "On credit"), creditGiven, Modifier.weight(1f))
+            }
+        }
+
+        // This week
+        MkCard(Modifier.fillMaxWidth().riseIn(60), onClick = { nav.tab(Tab.REPORTS) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(t("இந்த வாரம்", "This week"), color = mk.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(t("லாபம் ", "Profit ") + Fmt.rupees(weekProfit), color = mk.successText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(10.dp))
+            val top = (days.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
+            Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                days.forEachIndexed { i, (ds, v) ->
+                    val today = i == days.lastIndex
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val frac = (v.toFloat() / top).coerceIn(0.04f, 1f)
+                        Box(
+                            Modifier.fillMaxWidth().height((70f * frac).dp).clip(RoundedCornerShape(8.dp))
+                                .background(if (today) mk.primary else mk.primaryBg)
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (today) t("இன்று", "Today") else dayShort(ds, t.ta),
+                            color = if (today) mk.text else mk.sub, fontSize = 11.sp,
+                            fontWeight = if (today) FontWeight.Bold else FontWeight.Normal, maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Credit
+        MkCard(Modifier.fillMaxWidth().riseIn(100), onClick = { nav.tab(Tab.CREDIT) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t("கடன் வரவேண்டியது", "To receive"), color = mk.sub, fontSize = 13.sp)
+                    MoneyCounter(receivable, TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold), mk.warningText)
+                    Text(t("$recvCount பேர்", "$recvCount people"), color = mk.sub, fontSize = 12.sp)
+                }
+                Box(Modifier.width(1.dp).height(44.dp).background(mk.line))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t("கொடுக்க வேண்டியது", "To pay"), color = mk.sub, fontSize = 13.sp)
+                    MoneyCounter(payable, TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold), mk.dangerText)
+                    Text(t("$payCount supplier", "$payCount suppliers"), color = mk.sub, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // Only when something needs attention
+        if (low.isNotEmpty()) {
+            Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("${low.size} பொருள் குறைவா இருக்கு", "${low.size} items running low")) { nav.go(Screen.Stock(lowOnly = true)) }
+        }
+        if (noPrice > 0) {
+            Alert(Icons.Filled.LocalOffer, mk.primary, mk.primaryBg, t("$noPrice பொருளுக்கு விலை போடணும்", "$noPrice items need a price")) { nav.go(Screen.TodayPrice(missingOnly = true)) }
+        }
+
+        // Main action: bill (tap) or bill by voice (mic)
+        Row(
+            Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(22.dp)).background(mk.text),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                Modifier.weight(1f).fillMaxHeight().bounceClick { nav.go(Screen.Billing()) },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, tint = mk.bg, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(t("பில் போடு", "New bill"), color = mk.bg, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Box(
+                Modifier.padding(end = 10.dp).size(46.dp).clip(CircleShape).background(mk.primary).bounceClick { nav.go(Screen.Billing(voice = true)) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Mic, contentDescription = t("பேசி பில் போடு", "Voice bill"), tint = Color.White, modifier = Modifier.size(24.dp))
+            }
+        }
+
+        // Buttons
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickAction(Icons.Filled.ShoppingCart, t("சரக்கு வாங்கு", "Purchase"), mk.primary, Modifier.weight(1f)) { nav.go(Screen.Purchase) }
+            QuickAction(Icons.Filled.LocalOffer, t("இன்றைய விலை", "Today's price"), mk.successText, Modifier.weight(1f)) { nav.go(Screen.TodayPrice()) }
+            QuickAction(Icons.Filled.Person, t("கடன்", "Credit"), mk.warningText, Modifier.weight(1f)) { nav.tab(Tab.CREDIT) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickAction(Icons.Filled.Inventory, "Stock", mk.primary, Modifier.weight(1f)) { nav.tab(Tab.STOCK) }
+            QuickAction(Icons.Filled.BarChart, "Report", Color(0xFF7C3AED), Modifier.weight(1f)) { nav.tab(Tab.REPORTS) }
+            QuickAction(Icons.Filled.Kitchen, t("வீட்டுக்கு", "Home use"), mk.sub, Modifier.weight(1f)) { nav.go(Screen.HomeUse) }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+private val taDays = listOf("ஞா", "தி", "செ", "பு", "வி", "வெ", "ச")
+private val enDays = listOf("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa")
+private val taMonths = listOf("ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்", "ஜூலை", "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்", "நவம்பர்", "டிசம்பர்")
+private val taDaysLong = listOf("ஞாயிறு", "திங்கள்", "செவ்வாய்", "புதன்", "வியாழன்", "வெள்ளி", "சனி")
+
+private fun dayShort(ms: Long, ta: Boolean): String {
+    val c = java.util.Calendar.getInstance().apply { timeInMillis = ms }
+    val d = c.get(java.util.Calendar.DAY_OF_WEEK) - 1
+    return if (ta) taDays[d] else enDays[d]
+}
+
+private fun todayLabel(ta: Boolean): String {
+    val c = java.util.Calendar.getInstance()
+    return if (ta) taDaysLong[c.get(java.util.Calendar.DAY_OF_WEEK) - 1] + ", " + c.get(java.util.Calendar.DAY_OF_MONTH) + " " + taMonths[c.get(java.util.Calendar.MONTH)]
+    else java.text.SimpleDateFormat("EEEE, d MMMM", java.util.Locale.ENGLISH).format(c.time)
+}
+
+@Composable
+private fun Mini(label: String, value: Long, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Text(label, color = Color.White.copy(alpha = 0.88f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(Fmt.rupees(value), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
     }
 }
 
 @Composable
-private fun Tile(label: String, value: Long, valueColor: Color, sub: String?, modifier: Modifier, bg: Color, onClick: () -> Unit) {
+private fun Alert(icon: ImageVector, tint: Color, bg: Color, text: String, onClick: () -> Unit) {
     val mk = LocalMk.current
-    MkCard(modifier = modifier, color = bg, shape = RoundedCornerShape(28.dp), onClick = onClick) {
-        Text(label, color = mk.sub, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(2.dp))
-        MoneyCounter(value, TextStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold), valueColor)
-        if (sub != null) Text(sub, color = mk.sub, fontSize = 13.sp)
+    MkCard(Modifier.fillMaxWidth(), padding = 12.dp, shape = RoundedCornerShape(20.dp), onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(bg), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(text, color = mk.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = mk.sub)
+        }
     }
 }
 
 @Composable
-private fun QuickAction(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun QuickAction(icon: ImageVector, label: String, tint: Color, modifier: Modifier, onClick: () -> Unit) {
     val mk = LocalMk.current
-    MkCard(modifier = modifier.height(96.dp), shape = RoundedCornerShape(24.dp), padding = 14.dp, onClick = onClick) {
-        Icon(icon, contentDescription = null, tint = mk.primary, modifier = Modifier.size(26.dp))
-        Spacer(Modifier.weight(1f))
-        Text(label, color = mk.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2, lineHeight = 17.sp)
+    Column(
+        modifier.height(86.dp).clip(RoundedCornerShape(20.dp)).background(mk.card).bounceClick(onClick = onClick).padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
+        Spacer(Modifier.height(6.dp))
+        Text(label, color = mk.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

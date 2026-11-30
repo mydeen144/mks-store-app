@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -500,38 +501,27 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean
     val sellEdits = remember { mutableStateMapOf<Long, Long>() }
     var lotFor by remember { mutableStateOf<Product?>(null) }
 
-    // Voice: "கத்திரிக்காய் 2.5 கிலோ 100 ரூபா" or "தக்காளி 30 ரூபா" (per kg)
+    // Voice: a whole price list in one go —
+    // "தக்காளி 5 கிலோ 150, 200-க்கு விக்கணும், வெங்காயம் 40, கத்திரி 2 கிலோ 100"
+    var heardText by remember { mutableStateOf("") }
+    val heardLines = remember { mutableStateListOf<VoiceParser.PriceLine>() }
+    var addNew by remember { mutableStateOf<VoiceParser.PriceLine?>(null) }
     val listen = rememberVoice { heard ->
-        var done = false
-        for (h in heard) {
-            for (part in VoiceParser.splitItems(h)) {
-                val r = VoiceParser.understand(part, products)
-                val p = r.product
-                if (p == null) {
-                    if (r.name.isNotBlank()) {
-                        Toast.makeText(ctx, t("\"${r.name}\" Stock-ல இல்ல. முதல்ல Stock-ல சேருங்க", "\"${r.name}\" is not in Stock. Add it first"), Toast.LENGTH_LONG).show()
-                        done = true
-                    }
-                    continue
-                }
-                val cost = r.costPerUnit ?: 0L
-                val sellU = r.sellPerUnit
-                if (cost > 0 || sellU != null) {
-                    val c = if (cost > 0) cost else p.costPaise
-                    edits[p.id] = Fmt.moneyInput(c)
-                    if (sellU != null && sellU >= c) sellEdits[p.id] = sellU
-                    if (mode == 0 && !p.isDaily) mode = 2
-                    Toast.makeText(
-                        ctx,
-                        displayName(p, t.ta) + " → " + Fmt.rupees(c) + Fmt.rateUnit(p.unitType) + (sellU?.let { t(" · விற்பனை ", " · sell ") + Fmt.rupees(it) } ?: ""),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    done = true
-                }
-            }
-            if (done) break
+        // the hearing that gives the most items wins
+        val best = heard.map { it to VoiceParser.priceList(it, products) }.maxByOrNull { (_, l) -> l.count { it.product != null } * 10 + l.size }
+        heardText = best?.first ?: heard.firstOrNull() ?: ""
+        heardLines.clear()
+        val got = best?.second ?: emptyList()
+        heardLines.addAll(got)
+        for (line in got) {
+            val p = line.product ?: continue
+            val c = line.costPerUnit ?: p.costPaise
+            edits[p.id] = Fmt.moneyInput(c)
+            val sellU = line.sellPerUnit
+            if (sellU != null && sellU >= c) sellEdits[p.id] = sellU else sellEdits.remove(p.id)
+            if (mode == 0 && !p.isDaily) mode = 2
         }
-        if (!done) Toast.makeText(ctx, t("புரியல. உதா: \"கத்திரிக்காய் 2.5 கிலோ 100 ரூபா\"", "Didn't get it. e.g. \"brinjal 2.5 kg 100 rupees\""), Toast.LENGTH_LONG).show()
+        if (got.isEmpty()) Toast.makeText(ctx, t("புரியல. உதா: \"தக்காளி 5 கிலோ 150, வெங்காயம் 40\"", "Didn't get it. e.g. \"tomato 5 kg 150, onion 40\""), Toast.LENGTH_LONG).show()
     }
 
     val list = when (mode) {
@@ -553,12 +543,35 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean
             listOf(t("தினசரி", "Daily"), t("விலை போடணும்", "Needs price"), t("எல்லாம்", "All")), mode, { mode = it },
             Modifier.padding(horizontal = 16.dp)
         )
-        if (mode == 1) {
+        if (heardText.isNotBlank()) {
+            MkCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), padding = 14.dp, shape = RoundedCornerShape(22.dp)) {
+                HeardText(heardText, inCard = true) { heardText = ""; heardLines.clear() }
+                for (line in heardLines) {
+                    val u = Fmt.rateUnit(line.unitType)
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(line.product?.let { displayName(it, t.ta) } ?: line.name, color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            val buy = line.costPerUnit?.let {
+                                t("வாங்க ", "Buy ") + (line.costTotal?.let { tot -> Fmt.qty(line.qty, line.unitType) + " = " + Fmt.rupees(tot) + " → " } ?: "") + Fmt.rupees(it) + u
+                            }
+                            val sell = line.sellPerUnit?.let { t("விக்க ", "Sell ") + Fmt.rupees(it) + u }
+                            Text(listOfNotNull(buy, sell).joinToString("  ·  "), color = mk.sub, fontSize = 13.sp)
+                        }
+                        if (line.product == null) ChipBtn(t("+ சேர்", "+ Add")) { addNew = line }
+                        else Icon(Icons.Filled.Check, contentDescription = null, tint = mk.successText, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Text(
+                    t("சரியா இருந்தா கீழ சேமி தட்டுங்க", "If it's right, tap Save below"),
+                    color = mk.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+        } else {
             Text(
-                t("Mic தட்டி சொல்லுங்க: \"சர்க்கரை கிலோ 42 ரூபாய், 46-க்கு விக்கணும்\"", "Tap mic and say: \"sugar kilo 42 rupees, sell 46\""),
+                t("Mic தட்டி எல்லா விலையும் ஒரே தடவை சொல்லுங்க: \"தக்காளி 5 கிலோ 150, 200-க்கு விக்கணும், வெங்காயம் 40\"", "Tap mic and say all prices at once: \"tomato 5 kg 150, sell 200, onion 40\""),
                 color = mk.sub, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             )
-        } else Spacer(Modifier.height(8.dp))
+        }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (list.isEmpty()) item {
                 if (mode == 1) EmptyState(t("எல்லா பொருளுக்கும் விலை இருக்கு", "Every item has a price"), " ")
@@ -601,6 +614,13 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean
         )
     }
 
+    addNew?.let { line ->
+        QuickProductDialog(app, line.name, line.heard, s.gramStep, onDismiss = { addNew = null }) { _, _, _ ->
+            heardLines.remove(line)
+            addNew = null
+        }
+    }
+
     lotFor?.let { p ->
         LotRateDialog(displayName(p, t.ta), p.unitType, p.marginType, p.marginValue, s.gramStep, onDismiss = { lotFor = null }) { cost, sellPerUnit ->
             edits[p.id] = Fmt.moneyInput(cost)
@@ -630,10 +650,13 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
 
     // Voice: "கத்திரிக்காய் 2.5 கிலோ 100 ரூபா" adds the line straight away
+    var heardText by remember { mutableStateOf("") }
     val listen = rememberVoice { heard ->
         var added = false
+        heardText = heard.firstOrNull() ?: ""
         for (h in heard) {
-            for (part in VoiceParser.splitItems(h)) {
+            heardText = h
+            for (part in VoiceParser.splitByItems(h, products)) {
                 val r = VoiceParser.understand(part, products)
                 val p = r.product
                 if (p == null) {
@@ -670,6 +693,7 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
             IconBtn(Icons.Filled.Mic, t("பேசு", "Speak"), { listen() }, tint = mk.onPrimary, bg = mk.primary)
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (heardText.isNotBlank()) item { HeardText(heardText) { heardText = "" } }
             item {
                 PillButton(
                     supplier?.name ?: t("Supplier தேர்வு (விருப்பம்)", "Pick supplier (optional)"),
@@ -851,4 +875,20 @@ fun inCategory(p: Product, cat: String?): Boolean = when (cat) {
     null -> true
     "" -> p.category !in com.mks.store.domain.Catalog.categories
     else -> p.category == cat
+}
+
+
+/** What the voice heard, word for word, so a wrong hearing is seen at once. */
+@Composable
+fun HeardText(text: String, inCard: Boolean = false, onClear: () -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val body: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🗣 \"" + text + "\"", color = mk.sub, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            IconBtn(Icons.Filled.Close, t("மூடு", "Close"), onClear, tint = mk.sub, bg = mk.card2, size = 32.dp)
+        }
+    }
+    if (inCard) body()
+    else MkCard(Modifier.fillMaxWidth(), padding = 12.dp, shape = RoundedCornerShape(18.dp)) { body() }
 }

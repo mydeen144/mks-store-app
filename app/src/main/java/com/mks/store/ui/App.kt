@@ -127,8 +127,10 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit) {
             if (list != null) {
                 val settings = remember(list) { AppSettings.from(list.associate { it.k to it.v }) }
                 CompositionLocalProvider(LocalTx provides Tx(settings.ta)) {
+                    var splash by remember { mutableStateOf(true) }
                     Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
                         if (locked) LockScreen(app, onUnlock) else MainNav(app, settings)
+                        if (splash) SplashOverlay { splash = false }
                     }
                 }
             }

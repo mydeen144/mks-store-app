@@ -376,4 +376,30 @@ class LogicTest {
         assertEquals(sugar, VoiceParser.match("sugar", all))
         assertNull(VoiceParser.match("xyz", all))
     }
+
+    @Test fun spokenPriceList() {
+        val prods = com.mks.store.domain.Catalog.products().mapIndexed { i, p -> p.copy(id = i + 1L) }
+        fun byName(n: String) = prods.first { it.nameTa == n }
+        val a = VoiceParser.priceList("தக்காளி 5 கிலோ 150 200-க்கு விக்கணும் வெங்காயம் 10 கிலோ 400 கத்திரிக்காய் 2 கிலோ 100", prods)
+        assertEquals(3, a.size)
+        assertEquals(byName("தக்காளி"), a[0].product)
+        assertEquals(3000L, a[0].costPerUnit)
+        assertEquals(4000L, a[0].sellPerUnit)
+        assertEquals(15000L, a[0].costTotal)
+        assertEquals(byName("பெரிய வெங்காயம்"), a[1].product)
+        assertEquals(4000L, a[1].costPerUnit)
+        assertEquals(5000L, a[2].costPerUnit)
+        val b = VoiceParser.priceList("தக்காளி 30 வெங்காயம் 40 சின்ன வெங்காயம் 60", prods)
+        assertEquals(listOf(3000L, 4000L, 6000L), b.map { it.costPerUnit })
+        assertEquals(byName("சின்ன வெங்காயம்"), b[2].product)
+        val c = VoiceParser.priceList("தக்காளி 5 கிலோ 150, 200-க்கு விக்கணும், வெங்காயம் 10 கிலோ 400, கத்திரி 50", prods)
+        assertEquals(3, c.size)
+        assertEquals(4000L, c[0].sellPerUnit)
+        assertEquals(5000L, c[2].costPerUnit)
+        val d = VoiceParser.priceList("நான் கத்திரிக்காய் 2,5 கிலோ 250 ரூபா விற்க வேண்டியது 300 ரூபாய்க்கு விற்கணும் உருளைக்கிழங்கு கிலோ 35", prods)
+        assertEquals(2, d.size)
+        assertEquals(10000L, d[0].costPerUnit)
+        assertEquals(12000L, d[0].sellPerUnit)
+        assertEquals(3500L, d[1].costPerUnit)
+    }
 }

@@ -195,6 +195,100 @@ object VoiceParser {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
+    /** One line of a spoken price list. Totals are set only when a lot ("5 கிலோ 150") was said. */
+    data class PriceLine(
+        val heard: Heard,
+        val product: Product?,
+        val name: String,
+        val unitType: String,
+        val qty: Long,
+        val costPerUnit: Long?,
+        val sellPerUnit: Long?,
+        val costTotal: Long?,
+        val sellTotal: Long?
+    )
+
+    /**
+     * "தக்காளி 5 கிலோ 150, 200-க்கு விக்கணும் வெங்காயம் 40" -> one line per item.
+     * A plain number with no quantity ("வெங்காயம் 40") is the price for 1 kg / L / piece.
+     */
+    fun priceList(text: String, products: List<Product>): List<PriceLine> =
+        splitByItems(text, products).mapNotNull { part ->
+            val h = understand(part, products)
+            if (h.name.isBlank() && h.product == null) return@mapNotNull null
+            var cost = h.costPerUnit
+            val sell = h.sellPerUnit
+            if (cost == null && sell == null && h.bare != null && h.qty == 0L) cost = toBase(h.bare, 100)
+            if (cost == null && sell == null) return@mapNotNull null
+            val unit = h.product?.unitType ?: h.unitType ?: UnitType.WEIGHT
+            PriceLine(
+                heard = h, product = h.product, name = h.product?.nameTa ?: h.name, unitType = unit, qty = h.qty,
+                costPerUnit = cost, sellPerUnit = sell,
+                costTotal = if (h.qty > 0 && !h.costIsPerUnit) h.cost else null,
+                sellTotal = if (h.qty > 0 && !h.sellIsPerUnit) h.sell else null
+            )
+        }
+
+    /** Length of an item name starting at token [i] (1-3 words), or 0. Strict, so prices never split wrongly. */
+    private fun nameAt(tokens: List<String>, i: Int, products: List<Product>): Int {
+        fun plain(t: String) = numberOf(t) == null && unitOf(t) == null && t !in fillers && t != "per" &&
+            !isMarker(t, sellMarkers) && !isMarker(t, costMarkers) && !t.startsWith("-") && t != "₹"
+        for (size in 3 downTo 1) {
+            if (i + size > tokens.size) continue
+            val w = tokens.subList(i, i + size)
+            if (!w.all { plain(it) }) continue
+            val q = norm(w.joinToString("").removeSuffix("க்கு"))
+            if (q.length < 2) continue
+            if (products.any { p -> namesOf(p).any { windowScore(q, it) >= 0.75 } }) return size
+            if (Lexicon.items.any { it.names.any { n -> windowScore(q, norm(n)) >= 0.82 } }) return size
+        }
+        return 0
+    }
+
+    /**
+     * Price lists where each item name comes first:
+     * "தக்காளி 5 கிலோ 150 200-க்கு விக்கணும் வெங்காயம் 10 கிலோ 400 கத்திரி 50"
+     * -> one part per item. A part with no item name ("200-க்கு விக்கணும்") stays with the item before it.
+     * (Billing keeps [splitItems], where the name may come after the quantity.)
+     */
+    fun splitByItems(text: String, products: List<Product>): List<String> {
+        val protectedText = text
+            .replace(Regex("(\\d),(\\d{3})(?!\\d)"), "$1$2")
+            .replace(Regex("(\\d),(\\d{1,2})(?!\\d)"), "$1.$2")
+        val rough = splitItems(protectedText)
+        val merged = ArrayList<String>()
+        for (part in rough) {
+            val toks = tokenize(part)
+            val hasName = toks.indices.any { nameAt(toks, it, products) > 0 }
+            if (!hasName && merged.isNotEmpty()) merged[merged.lastIndex] = merged.last() + " " + part
+            else merged.add(part)
+        }
+        val out = ArrayList<String>()
+        for (part in merged) {
+            val toks = tokenize(part)
+            var cur = ArrayList<String>()
+            var hasName = false
+            var hasNum = false
+            var i = 0
+            while (i < toks.size) {
+                val n = nameAt(toks, i, products)
+                if (n > 0) {
+                    if (hasName && hasNum) {
+                        out.add(cur.joinToString(" ")); cur = ArrayList(); hasNum = false
+                    }
+                    hasName = true
+                    repeat(n) { cur.add(toks[i + it]) }
+                    i += n
+                    continue
+                }
+                if (numberOf(toks[i]) != null) hasNum = true
+                cur.add(toks[i]); i++
+            }
+            if (cur.isNotEmpty()) out.add(cur.joinToString(" "))
+        }
+        return out
+    }
+
     private class Num(val value: BigDecimal, var unit: U?, val pos: Int) {
         var role: Int = 0 // 0 = not known, 1 = cost, 2 = sell
         var perUnit: Boolean = false
