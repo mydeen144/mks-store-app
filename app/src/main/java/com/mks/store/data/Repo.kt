@@ -47,6 +47,7 @@ class Repo(private val db: AppDatabase) {
             if (stockValue != null && stockValue != 0L) {
                 dao.insertMove(StockMove(productId = id, qtyChange = stockValue, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t))
                 dao.addStock(id, stockValue, t)
+                dao.markFull(id)
             }
             id
         } else {
@@ -59,6 +60,7 @@ class Repo(private val db: AppDatabase) {
                 val diff = stockValue - old.currentStock
                 dao.insertMove(StockMove(productId = input.id, qtyChange = diff, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t))
                 dao.addStock(input.id, diff, t)
+                if (diff > 0) dao.markFull(input.id)
             }
             input.id
         }
@@ -200,6 +202,7 @@ class Repo(private val db: AppDatabase) {
             for ((idx, i) in items.withIndex()) {
                 dao.insertMove(StockMove(productId = i.productId, qtyChange = i.qty, type = MoveType.PURCHASE, valuePaise = i.amountPaise, refId = pid, createdAt = t))
                 dao.addStock(i.productId, i.qty, t)
+                dao.markFull(i.productId)
                 if (updateCost && i.costRatePaise > 0) {
                     dao.setCost(i.productId, i.costRatePaise, t)
                     dao.insertPrice(PriceHistory(productId = i.productId, costPaise = i.costRatePaise, createdAt = t))

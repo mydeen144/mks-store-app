@@ -49,13 +49,13 @@ data class DayReport(
 }
 
 /** Items to buy tomorrow: what ran out or will not last another day like today, plus low-stock alerts. */
-fun buyList(products: List<Product>, soldToday: Map<Long, Long>): List<DayReport.BuyLine> =
+fun buyList(products: List<Product>, soldToday: Map<Long, Long>, pct: Int = com.mks.store.domain.StockLevel.DEFAULT_PCT): List<DayReport.BuyLine> =
     products.mapNotNull { p ->
         val sold = soldToday[p.id] ?: 0L
-        val low = p.minStock > 0 && p.currentStock <= p.minStock
+        val low = com.mks.store.domain.StockLevel.isLow(p.currentStock, p.minStock, p.fullStock, pct)
         val runsOut = sold > 0 && p.currentStock < sold
         if (!low && !runsOut && !(sold > 0 && p.currentStock <= 0)) return@mapNotNull null
-        val target = maxOf(sold, p.minStock * 2)
+        val target = maxOf(sold, p.minStock * 2, if (low) p.fullStock else 0L)
         val need = (target - maxOf(p.currentStock, 0L)).coerceAtLeast(if (p.unitType == UnitType.PIECE) 1L else 500L)
         DayReport.BuyLine(p, sold, p.currentStock, need, p.currentStock <= 0)
     }.sortedWith(compareByDescending<DayReport.BuyLine> { it.outOfStock }.thenByDescending { it.soldToday })
@@ -117,7 +117,7 @@ suspend fun collectDayReport(app: MksApp, day: Long): DayReport = withContext(Di
         expenseList = dao.observeExpenses(s, e).first(),
         wasteList = outs(MoveType.WASTE), homeList = outs(MoveType.HOME_USE),
         purchaseList = purchaseRows,
-        toBuy = buyList(products.filter { it.isActive }, soldQty)
+        toBuy = buyList(products.filter { it.isActive }, soldQty, dao.setting("low_pct")?.toIntOrNull() ?: com.mks.store.domain.StockLevel.DEFAULT_PCT)
     )
 }
 

@@ -93,7 +93,7 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val recvCount by rememberFlow(initial = 0) { dao.observeOutstandingCount(PartyType.CUSTOMER) }
     val payable by rememberFlow(initial = 0L) { dao.observeOutstanding(PartyType.SUPPLIER) }
     val payCount by rememberFlow(initial = 0) { dao.observeOutstandingCount(PartyType.SUPPLIER) }
-    val low by rememberFlow(initial = emptyList<Product>()) { dao.observeLowStock() }
+    val low by rememberFlow(s.lowPct, initial = emptyList<Product>()) { dao.observeLowStock(s.lowPct) }
     val noPrice by rememberFlow(initial = 0) { dao.observeMissingPriceCount() }
 
     val upi by rememberFlow(initial = 0L) { dao.observeUpiSales(start, end) }
@@ -249,7 +249,7 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
 
         // Only when something needs attention
         if (low.isNotEmpty()) {
-            Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("${low.size} பொருள் குறைவா இருக்கு", "${low.size} items running low")) { nav.go(Screen.Stock(lowOnly = true)) }
+            Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("${low.size} பொருள் ${s.lowPct}%-க்கு கீழ", "${low.size} items below ${s.lowPct}%")) { nav.go(Screen.Stock(lowOnly = true)) }
         }
         if (noPrice > 0) {
             Alert(Icons.Filled.LocalOffer, mk.primary, mk.primaryBg, t("$noPrice பொருளுக்கு விலை போடணும்", "$noPrice items need a price")) { nav.go(Screen.TodayPrice(missingOnly = true)) }

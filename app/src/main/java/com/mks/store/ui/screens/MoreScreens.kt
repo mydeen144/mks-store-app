@@ -164,7 +164,7 @@ fun ToBuyScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val ctx = LocalContext.current
-    val low by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeLowStock() }
+    val low by rememberFlow(s.lowPct, initial = emptyList<Product>()) { app.db.dao().observeLowStock(s.lowPct) }
     val all by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
     // productId -> quantity text (in kg / L / pcs)
     val qty = remember { mutableStateMapOf<Long, String>() }

@@ -20,8 +20,15 @@ interface MksDao {
     @Query("SELECT * FROM products WHERE id = :id")
     suspend fun product(id: Long): Product?
 
-    @Query("SELECT * FROM products WHERE isActive = 1 AND minStock > 0 AND currentStock <= minStock ORDER BY nameTa COLLATE NOCASE")
-    fun observeLowStock(): Flow<List<Product>>
+    /** Low = at or below its own alert level, or at or below [pct]% of the stock after the last purchase. */
+    @Query(
+        "SELECT * FROM products WHERE isActive = 1 AND ((minStock > 0 AND currentStock <= minStock) OR " +
+            "(fullStock > 0 AND currentStock * 100 <= fullStock * :pct)) ORDER BY nameTa COLLATE NOCASE"
+    )
+    fun observeLowStock(pct: Int): Flow<List<Product>>
+
+    @Query("UPDATE products SET fullStock = currentStock WHERE id = :id")
+    suspend fun markFull(id: Long)
 
     @Insert
     suspend fun insertProduct(p: Product): Long

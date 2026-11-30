@@ -81,6 +81,7 @@ import kotlin.math.sin
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
+    val ctx = LocalContext.current
     val mk = LocalMk.current
     val t = LocalTx.current
     val scope = rememberCoroutineScope()
@@ -117,8 +118,16 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
         saving = true
         scope.launch {
             try {
+                val before = bill.lines.map { it.product.id }.distinct().mapNotNull { app.db.dao().product(it) }
                 val res = app.repo.saveBill(bill.lines.toList(), bill.party?.id, s.roundStep, r, upi = upi && r > 0, discountPaise = discount)
                 val partyId = bill.party?.id
+                val crossed = before.mapNotNull { old ->
+                    val now = app.db.dao().product(old.id) ?: return@mapNotNull null
+                    val wasLow = com.mks.store.domain.StockLevel.isLow(old.currentStock, old.minStock, old.fullStock, s.lowPct)
+                    val isLow = com.mks.store.domain.StockLevel.isLow(now.currentStock, now.minStock, now.fullStock, s.lowPct)
+                    if (!wasLow && isLow) displayName(now, t.ta) else null
+                }
+                com.mks.store.work.Reminders.lowStock(ctx, crossed, s.lowPct, t.ta)
                 bill.clear()
                 nav.resetTo(listOf(Screen.Home, Screen.Success(res.billId, res.total, res.received, res.change, res.credit, partyId)))
             } catch (e: Exception) {

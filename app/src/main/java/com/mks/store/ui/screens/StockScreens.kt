@@ -86,7 +86,7 @@ import kotlinx.coroutines.launch
 // ---------------------------------------------------------------- Stock list
 
 @Composable
-fun StockScreen(app: MksApp, nav: Nav, lowOnly: Boolean) {
+fun StockScreen(app: MksApp, s: AppSettings, nav: Nav, lowOnly: Boolean) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
@@ -97,7 +97,7 @@ fun StockScreen(app: MksApp, nav: Nav, lowOnly: Boolean) {
     val shown = products
         .filter {
             when (filter) {
-                1 -> it.minStock > 0 && it.currentStock <= it.minStock
+                1 -> com.mks.store.domain.StockLevel.isLow(it.currentStock, it.minStock, it.fullStock, s.lowPct)
                 2 -> it.costPaise == 0L
                 3 -> it.isDaily
                 else -> true
@@ -131,7 +131,7 @@ fun StockScreen(app: MksApp, nav: Nav, lowOnly: Boolean) {
                     else EmptyState(t("ஒன்னும் இல்ல", "Nothing here"), t("எல்லாம் போதுமான அளவு இருக்கு", "All good"))
                 }
             }
-            items(shown, key = { it.id }) { p -> StockRow(p, t.ta, Modifier.animateItem()) { nav.go(Screen.ProductEdit(p.id)) } }
+            items(shown, key = { it.id }) { p -> StockRow(p, t.ta, Modifier.animateItem(), s.lowPct) { nav.go(Screen.ProductEdit(p.id)) } }
             item { Spacer(Modifier.height(8.dp)) }
         }
         BottomNav(Tab.STOCK) { nav.tab(it) }
@@ -148,16 +148,17 @@ private fun MiniAction(label: String, modifier: Modifier, bg: androidx.compose.u
 }
 
 @Composable
-private fun StockRow(p: Product, ta: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun StockRow(p: Product, ta: Boolean, modifier: Modifier, pct: Int = com.mks.store.domain.StockLevel.DEFAULT_PCT, onClick: () -> Unit) {
     val mk = LocalMk.current
-    val low = p.minStock > 0 && p.currentStock <= p.minStock
-    val warn = p.minStock > 0 && !low && p.currentStock <= p.minStock * 2
+    val low = com.mks.store.domain.StockLevel.isLow(p.currentStock, p.minStock, p.fullStock, pct)
+    val warn = !low && com.mks.store.domain.StockLevel.isLow(p.currentStock, p.minStock * 2, p.fullStock, pct * 2)
     val barColor = when {
         low -> mk.danger
         warn -> mk.warning
         else -> mk.success
     }
-    val target = if (p.minStock > 0) (p.currentStock.toFloat() / (p.minStock * 4f)).coerceIn(0.03f, 1f) else 1f
+    val target = com.mks.store.domain.StockLevel.fraction(p.currentStock, p.fullStock)?.coerceAtLeast(0.03f)
+        ?: if (p.minStock > 0) (p.currentStock.toFloat() / (p.minStock * 4f)).coerceIn(0.03f, 1f) else 1f
     val anim = remember { Animatable(0f) }
     LaunchedEffect(target) { anim.animateTo(target, spring(dampingRatio = 0.7f, stiffness = 120f)) }
 

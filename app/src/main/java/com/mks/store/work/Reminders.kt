@@ -31,6 +31,19 @@ object Reminders {
     private const val ID_DAY_IN = 601
     private const val ID_DAY_OUT = 602
     private const val ID_FEST = 603
+    private const val ID_LOW = 604
+
+    /** "சர்க்கரை, பருப்பு 20%-க்கு கீழ வந்துடுச்சு" */
+    fun lowStock(ctx: Context, names: List<String>, pct: Int, ta: Boolean) {
+        if (names.isEmpty()) return
+        val list = names.take(5).joinToString(", ") + if (names.size > 5) " +${names.size - 5}" else ""
+        notify(
+            ctx, ID_LOW,
+            if (ta) "Stock குறைவு ($pct%-க்கு கீழ)" else "Low stock (below $pct%)",
+            if (ta) "$list — வாங்க list-ல சேர்ந்திருக்கு." else "$list — added to the buy list.",
+            OPEN_DAY_IN
+        )
+    }
 
     private const val DAY_IN_MIN = 6 * 60
     private const val DAY_OUT_MIN = 22 * 60 + 30
@@ -112,6 +125,10 @@ object Reminders {
                 )
             }
             dao.putSetting(com.mks.store.data.Setting("fest_note", today.toString()))
+            // morning: what is low
+            val pct = dao.setting("low_pct")?.toIntOrNull() ?: com.mks.store.domain.StockLevel.DEFAULT_PCT
+            val low = dao.products().filter { com.mks.store.domain.StockLevel.isLow(it.currentStock, it.minStock, it.fullStock, pct) }
+            lowStock(ctx, low.map { if (ta) it.nameTa.ifBlank { it.nameEn } else it.nameEn.ifBlank { it.nameTa } }, pct, ta)
         }
 
         // Last slot of the day: save the day even if Day Out was missed

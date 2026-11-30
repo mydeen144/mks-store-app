@@ -450,4 +450,13 @@ class LogicTest {
         assertEquals("Aadi Amavasai", days[F.dayStart(2027, 8, 2)])
         assertEquals("Pongal", days[F.dayStart(2027, 1, 15)])
     }
+
+    @Test fun lowStockAt20Percent() {
+        val L = com.mks.store.domain.StockLevel
+        assertEquals(true, L.isLow(2000, 0, 10000, 20))   // 2 kg of 10 kg = 20%
+        assertEquals(false, L.isLow(2100, 0, 10000, 20))
+        assertEquals(true, L.isLow(900, 0, 10000, 10))
+        assertEquals(false, L.isLow(5000, 0, 0, 20))      // never bought: no % alert
+        assertEquals(true, L.isLow(500, 500, 0, 20))      // own alert level still works
+    }
 }

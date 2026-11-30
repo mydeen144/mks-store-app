@@ -16,3 +16,16 @@ object Accounts {
     fun expectedCash(opening: Long, billMoney: Long, upi: Long, collected: Long, purchasePaid: Long, supplierPaid: Long, expenses: Long): Long =
         opening + (billMoney - upi) + collected - purchasePaid - supplierPaid - expenses
 }
+
+/** Low-stock rule, the same everywhere (dashboard, Stock, buy lists, alerts). */
+object StockLevel {
+    /** default: alert at 20% of the stock after the last purchase */
+    const val DEFAULT_PCT = 20
+
+    fun isLow(current: Long, minStock: Long, fullStock: Long, pct: Int): Boolean =
+        (minStock > 0 && current <= minStock) || (fullStock > 0 && current * 100 <= fullStock * pct)
+
+    /** 0..1 of the full level, or null when there is nothing to compare with */
+    fun fraction(current: Long, fullStock: Long): Float? =
+        if (fullStock > 0) (current.toFloat() / fullStock).coerceIn(0f, 1f) else null
+}

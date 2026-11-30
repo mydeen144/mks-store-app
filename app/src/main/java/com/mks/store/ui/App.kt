@@ -128,7 +128,9 @@ data class AppSettings(
     val shopName: String,
     val roundStep: Long,
     val gramStep: Long,
-    val raw: Map<String, String>
+    val raw: Map<String, String>,
+    /** low-stock alert at this % of the stock after the last purchase */
+    val lowPct: Int = com.mks.store.domain.StockLevel.DEFAULT_PCT
 ) {
     companion object {
         fun from(map: Map<String, String>) = AppSettings(
@@ -136,7 +138,8 @@ data class AppSettings(
             shopName = map["shop_name"]?.takeIf { it.isNotBlank() } ?: "MKS Store",
             roundStep = map["round_step"]?.toLongOrNull() ?: 100L,
             gramStep = map["gram_step"]?.toLongOrNull() ?: 5L,
-            raw = map
+            raw = map,
+            lowPct = map["low_pct"]?.toIntOrNull() ?: com.mks.store.domain.StockLevel.DEFAULT_PCT
         )
     }
 }
@@ -268,7 +271,7 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
             is Screen.Billing -> BillingScreen(app, s, nav, billing, screen.voice)
             Screen.Payment -> PaymentScreen(app, s, nav, billing)
             is Screen.Success -> SuccessScreen(app, s, nav, screen)
-            is Screen.Stock -> StockScreen(app, nav, screen.lowOnly)
+            is Screen.Stock -> StockScreen(app, s, nav, screen.lowOnly)
             is Screen.ProductEdit -> ProductEditScreen(app, s, nav, screen.id)
             is Screen.TodayPrice -> TodayPriceScreen(app, s, nav, screen.missingOnly)
             Screen.Purchase -> PurchaseScreen(app, s, nav)

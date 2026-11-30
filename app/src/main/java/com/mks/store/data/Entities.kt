@@ -84,7 +84,10 @@ data class Product(
     val updatedAt: Long = System.currentTimeMillis(),
     /** shelf group, e.g. "காய்கறி"; "" for items the owner added without one */
     @ColumnInfo(defaultValue = "")
-    val category: String = ""
+    val category: String = "",
+    /** stock right after the last purchase / count: the low-stock % is measured against this */
+    @ColumnInfo(defaultValue = "0")
+    val fullStock: Long = 0
 )
 
 @Entity(tableName = "price_history", indices = [Index("productId")])

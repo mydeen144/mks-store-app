@@ -181,6 +181,13 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }, enabled = changed && (upiId.isBlank() || com.mks.store.domain.Upi.valid(upiId)), height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
             }
 
+            Section(t("Stock குறைவு alert", "Low stock alert")) {
+                Label(t("கடைசியா வாங்கின stock-ல இவ்வளவு %-க்கு கீழ வந்தா alert வரும்.", "Alert when stock falls below this % of the last purchased stock."))
+                Spacer(Modifier.height(6.dp))
+                val opts = listOf(10, 15, 20)
+                Segmented(opts.map { "$it%" }, opts.indexOf(s.lowPct).let { if (it < 0) 2 else it }, { i -> scope.launch { app.putSetting("low_pct", opts[i].toString()) } })
+            }
+
             Section(t("Day Out report அனுப்ப", "Send Day Out report to")) {
                 MkField(ownerPhone, { ownerPhone = it.filter { c -> c.isDigit() || c == '+' }.take(13) }, t("உங்க WhatsApp நம்பர்", "Your WhatsApp number"), keyboard = KeyboardType.Phone)
                 Spacer(Modifier.height(8.dp))
