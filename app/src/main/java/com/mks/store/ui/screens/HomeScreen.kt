@@ -126,8 +126,9 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
 
     val dayRow by rememberFlow(initial = null as com.mks.store.data.DayClose?) { dao.observeDayClose(start) }
     Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Header
@@ -192,61 +193,6 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
             }
         }
 
-        // This week
-        MkCard(Modifier.fillMaxWidth().riseIn(60), onClick = { nav.tab(Tab.REPORTS) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(t("இந்த வாரம்", "This week"), color = mk.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text(t("லாபம் ", "Profit ") + Fmt.rupees(weekProfit), color = mk.successText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(10.dp))
-            val top = (days.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
-            Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                days.forEachIndexed { i, (ds, v) ->
-                    val today = i == days.lastIndex
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        val frac = (v.toFloat() / top).coerceIn(0.04f, 1f)
-                        Box(
-                            Modifier.fillMaxWidth().height((70f * frac).dp).clip(RoundedCornerShape(8.dp))
-                                .background(if (today) mk.primary else mk.primaryBg)
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            if (today) t("இன்று", "Today") else dayShort(ds, t.ta),
-                            color = if (today) mk.text else mk.sub, fontSize = 11.sp,
-                            fontWeight = if (today) FontWeight.Bold else FontWeight.Normal, maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        // Credit
-        MkCard(Modifier.fillMaxWidth().riseIn(100), onClick = { nav.tab(Tab.CREDIT) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(t("கடன் வரவேண்டியது", "To receive"), color = mk.sub, fontSize = 13.sp)
-                    MoneyCounter(receivable, TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold), mk.warningText)
-                    Text(t("$recvCount பேர்", "$recvCount people"), color = mk.sub, fontSize = 12.sp)
-                }
-                Box(Modifier.width(1.dp).height(44.dp).background(mk.line))
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(t("கொடுக்க வேண்டியது", "To pay"), color = mk.sub, fontSize = 13.sp)
-                    MoneyCounter(payable, TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold), mk.dangerText)
-                    Text(t("$payCount supplier", "$payCount suppliers"), color = mk.sub, fontSize = 12.sp)
-                }
-            }
-            if (ageCounts.any { it > 0 }) {
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t("பழைய கடன்:", "Old dues:"), color = mk.sub, fontSize = 12.sp)
-                    if (ageCounts[0] > 0) AgeChip(7, t("7+ நாள் · ${ageCounts[0]}", "7+ days · ${ageCounts[0]}"))
-                    if (ageCounts[1] > 0) AgeChip(15, t("15+ · ${ageCounts[1]}", "15+ · ${ageCounts[1]}"))
-                    if (ageCounts[2] > 0) AgeChip(30, t("30+ · ${ageCounts[2]}", "30+ · ${ageCounts[2]}"))
-                }
-            }
-        }
-
         // Only when something needs attention
         if (low.isNotEmpty()) {
             Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("${low.size} பொருள் ${s.lowPct}%-க்கு கீழ", "${low.size} items below ${s.lowPct}%")) { nav.go(Screen.Stock(lowOnly = true)) }
@@ -276,30 +222,26 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
             }
         }
 
-        // Buttons
+        // The 4 things used most; everything else is under "மேலும்"
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuickAction(Icons.Filled.ShoppingCart, t("சரக்கு வாங்கு", "Purchase"), mk.primary, Modifier.weight(1f)) { nav.go(Screen.Purchase) }
-            QuickAction(Icons.Filled.LocalOffer, t("இன்றைய விலை", "Today's price"), mk.successText, Modifier.weight(1f)) { nav.go(Screen.TodayPrice()) }
             QuickAction(Icons.Filled.Person, t("கடன்", "Credit"), mk.warningText, Modifier.weight(1f)) { nav.tab(Tab.CREDIT) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuickAction(Icons.Filled.Inventory, "Stock", mk.primary, Modifier.weight(1f)) { nav.tab(Tab.STOCK) }
             QuickAction(Icons.Filled.BarChart, "Report", Color(0xFF7C3AED), Modifier.weight(1f)) { nav.tab(Tab.REPORTS) }
-            QuickAction(Icons.Filled.Kitchen, t("வீட்டுக்கு", "Home use"), mk.sub, Modifier.weight(1f)) { nav.go(Screen.HomeUse) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickAction(Icons.Filled.Payments, t("செலவு", "Expenses"), mk.dangerText, Modifier.weight(1f)) { nav.go(Screen.Expenses) }
-            QuickAction(Icons.Filled.DeleteSweep, t("வீணானது", "Spoiled"), mk.warningText, Modifier.weight(1f)) { nav.go(Screen.Waste) }
-            QuickAction(Icons.Filled.Checklist, t("வாங்க list", "To buy"), mk.primary, Modifier.weight(1f)) { nav.go(Screen.ToBuy) }
-        }
+        com.mks.store.ui.PillButton(t("மேலும்", "More"), onClick = { nav.tab(Tab.MORE) }, color = mk.card, textColor = mk.text, height = 52.dp, fontSize = 16, modifier = Modifier.fillMaxWidth())
 
         Spacer(Modifier.height(if (dayRow?.let { !it.leave && it.closedAt == null } == true) 84.dp else 12.dp))
+    }
+    com.mks.store.ui.BottomNav(Tab.HOME) { nav.tab(it) }
     }
     // Floating Day Out, always in reach once the day has started
     val dr = dayRow
     if (dr != null && !dr.leave && dr.closedAt == null) {
         Row(
-            Modifier.align(Alignment.BottomEnd).padding(16.dp).clip(RoundedCornerShape(28.dp)).background(mk.text)
+            Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 92.dp).clip(RoundedCornerShape(28.dp)).background(mk.text)
                 .bounceClick { nav.go(Screen.DayClose(start)) }.padding(horizontal = 22.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

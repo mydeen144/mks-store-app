@@ -129,41 +129,57 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
         if (uri != null) restoreUri = uri
     }
 
+    var group by remember { mutableStateOf(-1) }
+    val groupNames = listOf(
+        t("🏪  கடை & மொழி", "🏪  Shop & language"),
+        t("🖨  Bill & Printer", "🖨  Bill & printer"),
+        t("☁  Backup & Data", "☁  Backup & data"),
+        t("🔒  பாதுகாப்பு & Update", "🔒  Security & update")
+    )
+    androidx.activity.compose.BackHandler(enabled = group >= 0) { group = -1 }
+
     val lastBackup = s.raw["last_backup"]?.toLongOrNull()
     val backupUri = s.raw["backup_uri"]?.takeIf { it.isNotBlank() }
     val backupError = s.raw["backup_error"]?.takeIf { it.isNotBlank() }
 
     Column(Modifier.fillMaxSize()) {
-        Header(t("Settings", "Settings"), onBack = { nav.back() })
+        Header(t("Settings", "Settings"), onBack = { if (group >= 0) group = -1 else nav.back() },
+            subtitle = if (group >= 0) groupNames[group] else null)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Four groups; one open at a time
+            if (group < 0) {
+                groupNames.forEachIndexed { i, name ->
+                    PillButton(name, onClick = { group = i }, color = mk.card, textColor = mk.text, height = 60.dp, fontSize = 17, modifier = Modifier.fillMaxWidth())
+                }
+            }
 
-            Section(t("மொழி", "Language")) {
+            if (group == 0) Section(t("மொழி", "Language")) {
                 Segmented(listOf("தமிழ்", "English"), if (s.ta) 0 else 1, { i -> scope.launch { app.putSetting("lang", if (i == 0) "ta" else "en") } })
             }
 
-            Section(t("பேசும் மொழி (voice)", "Voice language")) {
+            if (group == 0) Section(t("பேசும் மொழி (voice)", "Voice language")) {
                 Segmented(listOf("தமிழ்", "English"), if (s.raw["voice_lang"] == "en") 1 else 0, { i -> scope.launch { app.putSetting("voice_lang", if (i == 0) "ta" else "en") } })
                 Label(t("தமிழ்-ல வச்சா தமிழ், English ரெண்டும் புரியும்.", "Tamil understands both Tamil and English words."))
             }
 
-            Section(t("கடை", "Shop")) {
+            if (group == 0) Section(t("கடை", "Shop")) {
                 MkField(shopName, { shopName = it }, t("கடை பெயர்", "Shop name"))
                 Spacer(Modifier.height(8.dp))
                 PillButton(t("பெயர் சேமி", "Save name"), onClick = { scope.launch { app.putSetting("shop_name", shopName.trim()); toast(t("சேமிச்சாச்சு", "Saved")) } },
                     enabled = shopName.isNotBlank() && shopName.trim() != s.shopName, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
             }
 
-            Section(t("பில் மொத்தம் round off", "Round bill total")) {
+            if (group == 0) Section(t("பில் மொத்தம் round off", "Round bill total")) {
                 val opts = listOf(1L, 50L, 100L)
                 Segmented(listOf(t("இல்லை", "None"), t("50 பைசா", "50 paise"), "₹1"), opts.indexOf(s.roundStep).coerceAtLeast(0), { i -> scope.launch { app.putSetting("round_step", opts[i].toString()) } })
             }
 
-            Section(t("₹-க்கு கொடுக்கும்போது கிராம் round", "Grams rounding for ₹ sales")) {
+            if (group == 0) Section(t("₹-க்கு கொடுக்கும்போது கிராம் round", "Grams rounding for ₹ sales")) {
                 val opts = listOf(1L, 5L, 10L)
                 Segmented(listOf("1 g", "5 g", "10 g"), opts.indexOf(s.gramStep).coerceAtLeast(0), { i -> scope.launch { app.putSetting("gram_step", opts[i].toString()) } })
             }
 
-            Section(t("கடை விவரம் (பில்லில் வரும்)", "Shop details (shown on bills)")) {
+            if (group == 0) Section(t("கடை விவரம் (பில்லில் வரும்)", "Shop details (shown on bills)")) {
                 MkField(shopPhone, { shopPhone = it.filter { c -> c.isDigit() || c == ' ' || c == '+' }.take(16) }, t("கடை phone", "Shop phone"), keyboard = KeyboardType.Phone)
                 Spacer(Modifier.height(8.dp))
                 MkField(shopAddress, { shopAddress = it.take(80) }, t("முகவரி (விருப்பம்)", "Address (optional)"))
@@ -181,14 +197,14 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }, enabled = changed && (upiId.isBlank() || com.mks.store.domain.Upi.valid(upiId)), height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
             }
 
-            Section(t("Stock குறைவு alert", "Low stock alert")) {
+            if (group == 0) Section(t("Stock குறைவு alert", "Low stock alert")) {
                 Label(t("கடைசியா வாங்கின stock-ல இவ்வளவு %-க்கு கீழ வந்தா alert வரும்.", "Alert when stock falls below this % of the last purchased stock."))
                 Spacer(Modifier.height(6.dp))
                 val opts = listOf(10, 15, 20)
                 Segmented(opts.map { "$it%" }, opts.indexOf(s.lowPct).let { if (it < 0) 2 else it }, { i -> scope.launch { app.putSetting("low_pct", opts[i].toString()) } })
             }
 
-            Section(t("Day Out report அனுப்ப", "Send Day Out report to")) {
+            if (group == 2) Section(t("Day Out report அனுப்ப", "Send Day Out report to")) {
                 MkField(ownerPhone, { ownerPhone = it.filter { c -> c.isDigit() || c == '+' }.take(13) }, t("உங்க WhatsApp நம்பர்", "Your WhatsApp number"), keyboard = KeyboardType.Phone)
                 Spacer(Modifier.height(8.dp))
                 MkField(ownerEmail, { ownerEmail = it.trim().take(80) }, t("உங்க Email", "Your email"), keyboard = KeyboardType.Email)
@@ -198,7 +214,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }, enabled = ownerPhone != s.raw["owner_phone"].orEmpty() || ownerEmail != s.raw["owner_email"].orEmpty(), height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
             }
 
-            Section(t("Bill printer (Bluetooth)", "Bill printer (Bluetooth)")) {
+            if (group == 1) Section(t("Bill printer (Bluetooth)", "Bill printer (Bluetooth)")) {
                 Label(t("Paper அளவு", "Paper size"))
                 Spacer(Modifier.height(6.dp))
                 Segmented(listOf("58 mm", "80 mm"), if (s.raw["paper"] == "80") 1 else 0, { i -> scope.launch { app.putSetting("paper", if (i == 1) "80" else "58") } })
@@ -237,7 +253,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }
             }
 
-            Section(t("பாதுகாப்பு", "Security")) {
+            if (group == 3) Section(t("பாதுகாப்பு", "Security")) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(t("PIN பூட்டு", "PIN lock"), color = mk.text, fontSize = 16.sp)
@@ -258,7 +274,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }
             }
 
-            Section(t("தினசரி சேமிப்பு (Drive + phone folder)", "Daily save (Drive + phone folder)")) {
+            if (group == 2) Section(t("தினசரி சேமிப்பு (Drive + phone folder)", "Daily save (Drive + phone folder)")) {
                 val exportAt = s.raw["export_at"]?.toLongOrNull()
                 val exportErr = s.raw["export_error"].orEmpty()
                 Label(t("ஒவ்வொரு Day Out-க்கும் (மறந்தா இரவு 11:30-க்கு) Drive \"MKS Store\" folder-லயும் phone Documents/MKS Store folder-லயும் backup, PDF, Excel சேமிக்கும்.",
@@ -287,7 +303,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }
             }
 
-            Section(t("Backup (Google Drive)", "Backup (Google Drive)")) {
+            if (group == 2) Section(t("Backup (Google Drive)", "Backup (Google Drive)")) {
                 Label(
                     when {
                         lastBackup != null -> t("கடைசி backup: ", "Last backup: ") + Fmt.dateTime(lastBackup)
@@ -330,7 +346,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }
             }
 
-            Section(t("இன்னொரு phone", "Another phone")) {
+            if (group == 2) Section(t("இன்னொரு phone", "Another phone")) {
                 Label(t(
                     "வெளியே போகும்போது இன்னொருத்தர் phone-ல கடையை நடத்த: அந்த phone-ல app போட்டு, இங்க \"Data கொடு\", அங்க \"Data வாங்கு\". Internet வேண்டாம், ஒரே Wi-Fi / Hotspot போதும்.",
                     "To run the shop from someone else's phone: install the app there, tap \"Give data\" here and \"Take data\" there. No internet needed, just the same Wi-Fi / hotspot."
@@ -343,7 +359,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 PillButton(t("📥 Data வாங்கு", "📥 Take data"), onClick = { takeData() }, color = mk.primaryBg, textColor = mk.primary, height = 52.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
             }
 
-            Section(t("App update", "App update")) {
+            if (group == 3) Section(t("App update", "App update")) {
                 val build = remember { runCatching { com.mks.store.security.Updater.currentBuild(ctx) }.getOrDefault(0) }
                 Label(t("இப்போ இருக்கிறது: build $build", "Installed: build $build"))
                 Spacer(Modifier.height(8.dp))

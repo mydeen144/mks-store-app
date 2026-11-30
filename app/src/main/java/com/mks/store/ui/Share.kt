@@ -154,24 +154,25 @@ object BillImage {
         c.drawText(Fmt.time(bill.createdAt), right, y, bodyR)
         y += 14f * k; dashed()
 
-        // ---- items: name on one line, "qty x rate ........ amount" below
+        // ---- items: one line each — name · qty · amount
+        val qtyX = right - 120f * k
         y += lineH
         c.drawText(t("பொருள்", "Item"), pad, y, bodyB)
-        c.drawText(t("தொகை", "Amount"), right, y, bodyBR)
+        c.drawText(t("அளவு", "Qty"), qtyX, y, Paint(bodyB).apply { textAlign = Paint.Align.RIGHT })
+        c.drawText(t("தொகை", "Amt"), right, y, bodyBR)
         y += 12f * k; dashed()
-        for ((n, i) in items.withIndex()) {
-            y += lineH + 2f * k
-            c.drawText(ellipsize("${n + 1}. " + i.productName, bodyB, right - pad), pad, y, bodyB)
-            y += lineH
-            val rateUnit = Fmt.rateUnit(i.unitType).replace("/pc", "")
-            c.drawText("   " + Fmt.qty(i.qty, i.unitType) + " x " + money(i.sellRatePaise) + rateUnit, pad, y, small)
-            c.drawText(money(i.amountPaise), right, y, bodyBR)
-            y += 6f * k
+        val qtyP = Paint(body).apply { textAlign = Paint.Align.RIGHT }
+        for (i in items) {
+            y += lineH + 4f * k
+            val q = Fmt.qty(i.qty, i.unitType)
+            c.drawText(ellipsize(i.productName, body, qtyX - qtyP.measureText(q) - pad - 10f * k), pad, y, body)
+            c.drawText(q, qtyX, y, qtyP)
+            c.drawText(Fmt.plainRupees(i.amountPaise), right, y, bodyR)
         }
-        y += 12f * k; dashed()
+        y += 16f * k; dashed()
 
-        // ---- totals
-        lr(t("பொருட்கள்", "Items") + ": " + items.size, money(bill.subtotalPaise))
+        // ---- totals (only the lines that matter)
+        if (bill.discountPaise > 0 || bill.roundOffPaise != 0L) lr(t("பொருள் மொத்தம்", "Items total"), money(bill.subtotalPaise))
         if (bill.discountPaise > 0) lr(t("தள்ளுபடி", "Discount"), "-" + money(bill.discountPaise))
         if (bill.roundOffPaise != 0L) lr("Round off", (if (bill.roundOffPaise > 0) "+" else "") + money(bill.roundOffPaise))
         y += 16f * k; double()
@@ -215,9 +216,7 @@ object BillImage {
         // ---- footer
         y += lineH + 6f * k
         c.drawText("★ " + t("நன்றி! மீண்டும் வருக", "Thank you! Visit again") + " ★", W / 2f, y, paint(21f, true, Paint.Align.CENTER))
-        y += lineH
-        c.drawText(t("கணினி பில்", "Computer generated bill"), W / 2f, y, smallC)
-        y += 30f * k
+        y += 24f * k
 
         val out = Bitmap.createBitmap(bmp, 0, 0, W, minOf(y.toInt(), bmp.height))
         if (out !== bmp) bmp.recycle()

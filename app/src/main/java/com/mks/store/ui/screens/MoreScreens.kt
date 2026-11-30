@@ -283,6 +283,7 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
     var sendFile by remember { mutableStateOf<java.io.File?>(null) }
     var busy by remember { mutableStateOf(false) }
     var goDayIn by remember { mutableStateOf(false) }
+    var full by remember { mutableStateOf(false) }
 
     LaunchedEffect(refresh) {
         val rep = com.mks.store.ui.collectDayReport(app, day)
@@ -333,6 +334,24 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
                 }
             }
 
+            // The three numbers that matter; the rest on demand
+            MkCard(Modifier.fillMaxWidth(), padding = 16.dp, shape = RoundedCornerShape(24.dp)) {
+                Row {
+                    Column(Modifier.weight(1f)) {
+                        Text(t("விற்பனை", "Sales"), color = mk.sub, fontSize = 13.sp)
+                        Text(Fmt.rupees(rep.sales), color = mk.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text(t("${rep.bills} பில்", "${rep.bills} bills"), color = mk.sub, fontSize = 12.sp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(t("நிகர லாபம்", "Net profit"), color = mk.sub, fontSize = 13.sp)
+                        Text(Fmt.rupees(rep.profit), color = mk.successText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text(t("கடன் போனது ", "Credit ") + Fmt.rupees(rep.creditGiven), color = mk.sub, fontSize = 12.sp)
+                    }
+                }
+            }
+            PillButton(if (full) t("▲ சுருக்கமா காட்டு", "▲ Show less") else t("▼ முழு விவரம் பார் / சேர்", "▼ Full details / add missing"),
+                onClick = { full = !full }, color = mk.card, textColor = mk.primary, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+            if (full) {
             // 2. Summary + profit
             Section(t("2. விற்பனை & லாபம்", "2. Sales & profit")) {
                 ReportLine(t("விற்பனை (${rep.bills} பில்)", "Sales (${rep.bills} bills)"), rep.sales)
@@ -415,6 +434,7 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
                     SmallBtn(t("+ காலி ஆனது", "+ Ran out"), Modifier.weight(1f)) { markEmpty = true }
                     SmallBtn(t("Supplier-க்கு அனுப்பு", "Send to supplier"), Modifier.weight(1f)) { nav.go(com.mks.store.ui.Screen.ToBuy) }
                 }
+            }
             }
             Spacer(Modifier.height(4.dp))
         }

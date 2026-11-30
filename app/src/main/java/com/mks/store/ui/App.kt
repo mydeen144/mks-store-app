@@ -72,6 +72,7 @@ sealed interface Screen {
     data object ToBuy : Screen
     data class DayClose(val day: Long) : Screen
     data object DayIn : Screen
+    data object More : Screen
     data object Setup : Screen
     data class BuyList(val day: Long) : Screen
     data class History(val day: Long) : Screen
@@ -104,7 +105,9 @@ class Nav(private val stack: SnapshotStateList<Screen>) {
     fun tab(tab: Tab) {
         val target = when (tab) {
             Tab.HOME -> null
+            Tab.BILL -> { resetTo(listOf(Screen.Home)); go(Screen.Billing()); return }
             Tab.CREDIT -> Screen.Credit
+            Tab.MORE -> Screen.More
             Tab.STOCK -> Screen.Stock()
             Tab.REPORTS -> Screen.Reports
         }
@@ -281,6 +284,7 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
             Screen.ToBuy -> com.mks.store.ui.screens.ToBuyScreen(app, s, nav)
             is Screen.DayClose -> com.mks.store.ui.screens.DayCloseScreen(app, s, nav, screen.day)
             Screen.DayIn -> com.mks.store.ui.screens.DayInScreen(app, s, nav)
+            Screen.More -> com.mks.store.ui.screens.MoreMenuScreen(nav)
             Screen.Setup -> com.mks.store.ui.screens.SetupScreen(app, s, nav)
             is Screen.BuyList -> com.mks.store.ui.screens.BuyListScreen(app, s, nav, screen.day)
             is Screen.History -> com.mks.store.ui.screens.HistoryScreen(app, s, nav, screen.day)

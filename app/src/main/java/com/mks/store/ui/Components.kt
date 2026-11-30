@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -221,7 +223,8 @@ fun CategoryChips(selected: String?, onSelect: (String?) -> Unit, modifier: Modi
     }
 }
 
-enum class Tab { HOME, CREDIT, STOCK, REPORTS }
+/** Bottom bar: Home, Bill, Credit, More. Stock and Reports live under More. */
+enum class Tab { HOME, BILL, CREDIT, MORE, STOCK, REPORTS }
 
 @Composable
 fun BottomNav(current: Tab, onTab: (Tab) -> Unit) {
@@ -229,10 +232,11 @@ fun BottomNav(current: Tab, onTab: (Tab) -> Unit) {
     val t = LocalTx.current
     val items = listOf(
         Triple(Tab.HOME, Icons.Filled.Home, t("முகப்பு", "Home")),
+        Triple(Tab.BILL, Icons.Filled.Add, t("பில்", "Bill")),
         Triple(Tab.CREDIT, Icons.Filled.AccountBalanceWallet, t("கடன்", "Credit")),
-        Triple(Tab.STOCK, Icons.Filled.Inventory, t("Stock", "Stock")),
-        Triple(Tab.REPORTS, Icons.Filled.BarChart, t("Report", "Reports"))
+        Triple(Tab.MORE, Icons.Filled.Menu, t("மேலும்", "More"))
     )
+    val shown = if (current == Tab.STOCK || current == Tab.REPORTS) Tab.MORE else current
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
             .clip(RoundedCornerShape(50)).background(mk.card).padding(6.dp),
@@ -240,7 +244,7 @@ fun BottomNav(current: Tab, onTab: (Tab) -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEach { (tab, icon, label) ->
-            val sel = tab == current
+            val sel = tab == shown
             Row(
                 modifier = Modifier.height(52.dp).clip(RoundedCornerShape(50))
                     .background(if (sel) mk.primary else Color.Transparent)
