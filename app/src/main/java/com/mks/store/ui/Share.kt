@@ -173,7 +173,7 @@ object BillImage {
     }
 
     /** Same awning as the logo, in a 260 x 70 box scaled to [w]. */
-    private fun drawAwning(c: ACanvas, x: Float, y: Float, w: Float) {
+    internal fun drawAwning(c: ACanvas, x: Float, y: Float, w: Float) {
         val k = w / 260f
         c.save(); c.translate(x, y); c.scale(k, k)
         val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0B57D0.toInt() }
@@ -192,7 +192,7 @@ object BillImage {
         c.restore()
     }
 
-    private fun save(ctx: Context, bmp: Bitmap, name: String): Uri {
+    internal fun save(ctx: Context, bmp: Bitmap, name: String): Uri {
         val dir = File(ctx.cacheDir, "bills").apply { mkdirs() }
         // keep the folder small
         dir.listFiles()?.sortedBy { it.lastModified() }?.dropLast(10)?.forEach { it.delete() }
@@ -202,8 +202,11 @@ object BillImage {
     }
 
     /** Opens WhatsApp straight to the customer's chat when we have their number, else the share menu. */
-    fun share(ctx: Context, bmp: Bitmap, billId: Long, phone: String?, caption: String) {
-        val uri = save(ctx, bmp, "MKS_bill_$billId")
+    fun share(ctx: Context, bmp: Bitmap, billId: Long, phone: String?, caption: String) =
+        shareImage(ctx, bmp, "MKS_bill_$billId", phone, caption)
+
+    fun shareImage(ctx: Context, bmp: Bitmap, fileName: String, phone: String?, caption: String) {
+        val uri = save(ctx, bmp, fileName)
         val base = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -315,5 +318,63 @@ fun BillActions(app: com.mks.store.MksApp, s: AppSettings, billId: Long, modifie
             icon = Icons.Filled.Print,
             color = mk.card2, textColor = mk.text, height = 52.dp, fontSize = 15, modifier = Modifier.weight(1f)
         )
+    }
+}
+
+
+// ---------------- Credit reminder with pay QR ----------------
+
+object Reminder {
+    /** A small card: shop, "Saji · due ₹323", and a QR that opens GPay / PhonePe with ₹323 filled in. */
+    fun render(shop: ShopInfo, name: String, balance: Long, ta: Boolean): Bitmap {
+        fun t(a: String, b: String) = if (ta) a else b
+        val w = 576
+        val qrText = Upi.link(shop.upiId, shop.name, balance, t("பாக்கி", "Due") + " " + name)
+        val bmp = Bitmap.createBitmap(w, 820, Bitmap.Config.ARGB_8888)
+        val c = ACanvas(bmp)
+        c.drawColor(0xFFFFFFFF.toInt())
+        BillImage.drawAwning(c, (w - 300f) / 2, 24f, 300f)
+        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 44f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER; color = 0xFF111827.toInt(); letterSpacing = 0.06f }
+        val mid = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26f; textAlign = Paint.Align.CENTER; color = 0xFF5F6B7A.toInt() }
+        val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 56f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER; color = 0xFFB45309.toInt() }
+        var y = 24f + 82f + 46f
+        c.drawText(if (shop.name.equals("MKS Store", true)) "MKS STORE" else shop.name.uppercase(), w / 2f, y, title)
+        y += 50f
+        c.drawText(name + " · " + t("உங்க பாக்கி", "your balance"), w / 2f, y, mid)
+        y += 66f
+        c.drawText(Fmt.rupees(balance), w / 2f, y, big)
+        y += 24f
+        val m = qrMatrix(qrText)
+        val size = 330f
+        val x0 = (w - size) / 2
+        val cell = size / m.width
+        val black = Paint().apply { color = 0xFF000000.toInt() }
+        for (yy in 0 until m.height) for (xx in 0 until m.width) if (m[xx, yy]) {
+            c.drawRect(x0 + xx * cell, y + yy * cell, x0 + (xx + 1) * cell + 0.5f, y + (yy + 1) * cell + 0.5f, black)
+        }
+        y += size + 40f
+        c.drawText(t("GPay / PhonePe-ல scan பண்ணி கட்டுங்க", "Scan with GPay / PhonePe to pay"), w / 2f, y, mid)
+        y += 34f
+        c.drawText("UPI: " + shop.upiId, w / 2f, y, Paint(mid).apply { textSize = 22f })
+        y += 30f
+        val out = Bitmap.createBitmap(bmp, 0, 0, w, minOf(y.toInt(), bmp.height))
+        if (out !== bmp) bmp.recycle()
+        return out
+    }
+
+    /**
+     * Opens the customer's WhatsApp chat with the message, plus the pay QR picture when a UPI ID is set.
+     * Returns false when WhatsApp could not be opened.
+     */
+    fun send(ctx: Context, s: AppSettings, party: Party, balance: Long, message: String, ta: Boolean): Boolean {
+        val shop = shopInfo(s)
+        if (balance <= 0 || !Upi.valid(shop.upiId)) return com.mks.store.ui.screens.openWhatsApp(ctx, party.phone, message)
+        return try {
+            val bmp = render(shop, party.name, balance, ta)
+            BillImage.shareImage(ctx, bmp, "MKS_due_${party.id}", party.phone, message + "\nUPI: " + shop.upiId)
+            true
+        } catch (e: Exception) {
+            com.mks.store.ui.screens.openWhatsApp(ctx, party.phone, message)
+        }
     }
 }

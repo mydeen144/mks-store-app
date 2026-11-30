@@ -189,7 +189,7 @@ fun CreditScreen(app: MksApp, s: AppSettings, nav: Nav) {
                         if (tab == 0 && pb.balance > 0 && pb.party.phone.isNotBlank()) {
                             Spacer(Modifier.width(6.dp))
                             IconBtn(Icons.AutoMirrored.Filled.Send, t("WhatsApp நினைவூட்டு", "Remind on WhatsApp"), {
-                                if (!openWhatsApp(ctx, pb.party.phone, reminderText(t, s.shopName, pb.party.name, pb.balance))) {
+                                if (!com.mks.store.ui.Reminder.send(ctx, s, pb.party, pb.balance, reminderText(t, s.shopName, pb.party.name, pb.balance), t.ta)) {
                                     Toast.makeText(ctx, t("WhatsApp திறக்க முடியல", "Could not open WhatsApp"), Toast.LENGTH_SHORT).show()
                                 }
                             }, tint = mk.successText, bg = mk.successBg, size = 40.dp)
@@ -298,7 +298,7 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
                     PillButton(
                         t("WhatsApp-ல நினைவூட்டு", "Remind on WhatsApp"),
                         onClick = {
-                            if (!openWhatsApp(ctx, p.phone, reminderText(t, s.shopName, p.name, balance))) {
+                            if (!com.mks.store.ui.Reminder.send(ctx, s, p, balance, reminderText(t, s.shopName, p.name, balance), t.ta)) {
                                 Toast.makeText(ctx, t("WhatsApp திறக்க முடியல", "Could not open WhatsApp"), Toast.LENGTH_SHORT).show()
                             }
                         },

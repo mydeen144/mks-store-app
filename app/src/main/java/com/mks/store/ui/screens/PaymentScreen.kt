@@ -331,7 +331,7 @@ fun SuccessScreen(app: MksApp, s: AppSettings, nav: Nav, data: Screen.Success) {
         if (isCredit && p != null && p.phone.isNotBlank()) {
             PillButton(
                 t("WhatsApp-ல பாக்கி அனுப்பு", "Send balance on WhatsApp"),
-                onClick = { openWhatsApp(ctx, p.phone, reminderText(t, s.shopName, p.name, balance)) },
+                onClick = { com.mks.store.ui.Reminder.send(ctx, s, p, balance, reminderText(t, s.shopName, p.name, balance), t.ta) },
                 color = mk.successBg, textColor = mk.successText, icon = Icons.AutoMirrored.Filled.Send,
                 modifier = Modifier.fillMaxWidth()
             )
