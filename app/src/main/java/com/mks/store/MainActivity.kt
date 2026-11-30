@@ -13,6 +13,8 @@ import com.mks.store.ui.AppRoot
 class MainActivity : ComponentActivity() {
 
     private var locked by mutableStateOf(true)
+    /** "dayin" / "dayout" when opened from a reminder */
+    private var openTarget by mutableStateOf<String?>(null)
     private var stoppedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -21,9 +23,16 @@ class MainActivity : ComponentActivity() {
         val app = application as MksApp
         // PIN is optional: no PIN set = the app opens straight away
         locked = app.secure.hasPin()
+        openTarget = intent?.getStringExtra(com.mks.store.work.Reminders.EXTRA_OPEN)
+        com.mks.store.work.Reminders.schedule(this)
         setContent {
-            AppRoot(app = app, locked = locked, onUnlock = { locked = false })
+            AppRoot(app = app, locked = locked, onUnlock = { locked = false }, openTarget = openTarget, onOpened = { openTarget = null })
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(com.mks.store.work.Reminders.EXTRA_OPEN)?.let { openTarget = it }
     }
 
     override fun onStop() {

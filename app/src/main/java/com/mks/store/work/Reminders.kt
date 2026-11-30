@@ -1,0 +1,148 @@
+package com.mks.store.work
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import com.mks.store.MainActivity
+import com.mks.store.MksApp
+import com.mks.store.R
+import com.mks.store.domain.Days
+import com.mks.store.domain.Festivals
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.util.Calendar
+
+/**
+ * Day In from 6:00 and Day Out from 22:30, again every 30 minutes until done, stopping at midnight.
+ * Nothing on a leave day. A festival note once in the morning. Works offline (AlarmManager).
+ */
+object Reminders {
+    const val CHANNEL = "mks_day"
+    const val EXTRA_OPEN = "open"
+    const val OPEN_DAY_IN = "dayin"
+    const val OPEN_DAY_OUT = "dayout"
+    private const val ID_DAY_IN = 601
+    private const val ID_DAY_OUT = 602
+    private const val ID_FEST = 603
+
+    private const val DAY_IN_MIN = 6 * 60
+    private const val DAY_OUT_MIN = 22 * 60 + 30
+
+    /** Sets the next check: the next :00 / :30 from 6:00 to 23:30; after that, 6:00 next morning. */
+    fun schedule(ctx: Context) {
+        val now = Calendar.getInstance()
+        val next = now.clone() as Calendar
+        next.set(Calendar.SECOND, 0); next.set(Calendar.MILLISECOND, 0)
+        val mins = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val slot = (mins / 30 + 1) * 30
+        when {
+            mins < DAY_IN_MIN -> { next.set(Calendar.HOUR_OF_DAY, 6); next.set(Calendar.MINUTE, 0) }
+            slot >= 24 * 60 -> { next.add(Calendar.DAY_OF_YEAR, 1); next.set(Calendar.HOUR_OF_DAY, 6); next.set(Calendar.MINUTE, 0) }
+            else -> { next.set(Calendar.HOUR_OF_DAY, slot / 60); next.set(Calendar.MINUTE, slot % 60) }
+        }
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
+        val pi = PendingIntent.getBroadcast(
+            ctx, 1, Intent(ctx, ReminderReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.timeInMillis, pi)
+    }
+
+    fun clear(ctx: Context, which: String) {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        nm.cancel(if (which == OPEN_DAY_IN) ID_DAY_IN else ID_DAY_OUT)
+    }
+
+    private fun channel(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Day In / Day Out", NotificationManager.IMPORTANCE_HIGH))
+        }
+    }
+
+    private fun notify(ctx: Context, id: Int, title: String, text: String, open: String) {
+        channel(ctx)
+        val tap = PendingIntent.getActivity(
+            ctx, id, Intent(ctx, MainActivity::class.java).putExtra(EXTRA_OPEN, open)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .build()
+        try { ctx.getSystemService(NotificationManager::class.java)?.notify(id, n) } catch (_: SecurityException) { }
+    }
+
+    /** Runs on each alarm: decides what (if anything) to show, then sets the next alarm. */
+    suspend fun check(ctx: Context) {
+        val app = ctx.applicationContext as MksApp
+        val dao = app.db.dao()
+        val ta = dao.setting("lang") != "en"
+        fun t(a: String, b: String) = if (ta) a else b
+        val (today, tomorrow) = Days.today()
+        val now = Calendar.getInstance()
+        val mins = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val row = dao.dayClose(today)
+        if (row?.leave == true) return
+
+        // festival note, once a day
+        if (mins >= DAY_IN_MIN && dao.setting("fest_note") != today.toString()) {
+            val soon = Festivals.between(today, Days.addDays(tomorrow, 1)) +
+                dao.specialDays(today, Days.addDays(tomorrow, 1)).map { Festivals.Special(it.day, it.title, it.title, it.items, it.items) }
+            val f = soon.firstOrNull()
+            if (f != null) {
+                val whenTxt = if (f.day == today) t("இன்று", "Today") else t("நாளை", "Tomorrow")
+                notify(
+                    ctx, ID_FEST, "$whenTxt ${if (ta) f.ta else f.en}",
+                    t("இவை அதிகம் போகும்: ", "These sell more: ") + (if (ta) f.itemsTa else f.itemsEn) + t(". கொஞ்சம் கூட வாங்கிக்கோங்க.", ". Buy a little extra."),
+                    OPEN_DAY_IN
+                )
+            }
+            dao.putSetting(com.mks.store.data.Setting("fest_note", today.toString()))
+        }
+
+        // Last slot of the day: save the day even if Day Out was missed
+        if (mins >= 23 * 60 + 25 && dao.setting("export_day") != today.toString()) {
+            try { com.mks.store.security.DailyExport.run(app, today, ta) } catch (_: Exception) { }
+        }
+
+        val dayInDone = row != null
+        if (mins >= DAY_IN_MIN && !dayInDone) {
+            notify(ctx, ID_DAY_IN, t("Day In பண்ணுங்க", "Time for Day In"), t("கடை திறந்தாச்சா? கல்லா பணத்தை எண்ணி Day In பண்ணுங்க.", "Shop open? Count the drawer and do Day In."), OPEN_DAY_IN)
+        } else if (mins >= DAY_OUT_MIN && dayInDone && row?.closedAt == null) {
+            notify(ctx, ID_DAY_OUT, t("Day Out பண்ணுங்க", "Time for Day Out"), t("இன்றைய கணக்கை பார்த்து, கல்லா எண்ணி Day Out பண்ணுங்க.", "Check today's accounts, count the drawer and do Day Out."), OPEN_DAY_OUT)
+        }
+    }
+}
+
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try { Reminders.check(context) } catch (_: Exception) { } finally {
+                Reminders.schedule(context)
+                pending.finish()
+            }
+        }
+    }
+}
+
+/** After the phone restarts, alarms are gone: set them again. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        Reminders.schedule(context)
+    }
+}

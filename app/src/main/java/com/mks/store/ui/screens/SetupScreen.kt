@@ -1,0 +1,204 @@
+package com.mks.store.ui.screens
+
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mks.store.MksApp
+import com.mks.store.security.Backup
+import com.mks.store.security.Drive
+import com.mks.store.ui.AppSettings
+import com.mks.store.ui.DialogTitle
+import com.mks.store.ui.Label
+import com.mks.store.ui.LocalMk
+import com.mks.store.ui.LocalTx
+import com.mks.store.ui.MkCard
+import com.mks.store.ui.MkDialog
+import com.mks.store.ui.MkField
+import com.mks.store.ui.Nav
+import com.mks.store.ui.PillButton
+import com.mks.store.ui.Screen
+import kotlinx.coroutines.launch
+
+/**
+ * Connects Google Drive: asks Google, shows Google's own permission window when needed.
+ * [onDone] gets the access token, or null when it did not work (with a reason).
+ */
+@Composable
+fun rememberDriveConnect(onDone: (token: String?, reason: String?) -> Unit): () -> Unit {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val token = if (res.resultCode == Activity.RESULT_OK) (ctx as? Activity)?.let { Drive.tokenFromResult(it, res.data) } else null
+        onDone(token, if (token == null) "cancelled" else null)
+    }
+    return {
+        scope.launch {
+            when (val a = Drive.authorize(ctx)) {
+                is Drive.Auth.Token -> onDone(a.value, null)
+                is Drive.Auth.NeedsUser -> launcher.launch(IntentSenderRequest.Builder(a.sender).build())
+                is Drive.Auth.Failed -> onDone(null, a.reason)
+            }
+        }
+    }
+}
+
+/** Restore from the Drive folder: pick a day's backup, give the backup password. */
+@Composable
+fun DriveRestoreDialog(app: MksApp, token: String, onDismiss: () -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var list by remember { mutableStateOf<List<Drive.Remote>?>(null) }
+    var chosen by remember { mutableStateOf<Drive.Remote?>(null) }
+    var pwd by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(token) {
+        list = try { Drive.listBackups(app, token) } catch (e: Exception) { error = e.message ?: "Drive"; emptyList() }
+    }
+    MkDialog(onDismiss) {
+        DialogTitle(t("Drive-ல இருந்து எடு", "Restore from Drive"))
+        val l = list
+        when {
+            l == null || busy -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            chosen == null -> {
+                if (l.isEmpty()) Label(t("Drive-ல MKS Store backup இல்ல", "No MKS Store backup in Drive"))
+                for (r in l.take(10)) {
+                    PillButton(r.name.removePrefix("MKS_backup_").removeSuffix(".mksb"), onClick = { chosen = r },
+                        color = mk.card2, textColor = mk.text, height = 46.dp, fontSize = 15, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                }
+            }
+            else -> {
+                Label(t("Backup password போடுங்க", "Enter the backup password"))
+                Spacer(Modifier.height(6.dp))
+                MkField(pwd, { pwd = it; error = "" }, "Password", keyboard = KeyboardType.Password)
+                Spacer(Modifier.height(10.dp))
+                PillButton(t("எடு", "Restore"), enabled = pwd.isNotBlank(), modifier = Modifier.fillMaxWidth(), onClick = {
+                    val c = chosen ?: return@PillButton
+                    busy = true
+                    scope.launch {
+                        try {
+                            val plain = Backup.decrypt(Drive.download(token, c.id), pwd)
+                            if (!Backup.looksLikeDatabase(plain)) throw IllegalArgumentException()
+                            app.secure.setBackupPassword(pwd)
+                            com.mks.store.security.Handover.markReceived(app)
+                            Backup.replaceDatabase(app, plain)
+                            Backup.restartApp(ctx)
+                        } catch (e: com.mks.store.security.WrongPasswordException) {
+                            busy = false; error = t("தவறான password", "Wrong password")
+                        } catch (e: Exception) {
+                            busy = false; error = t("எடுக்க முடியல", "Could not restore")
+                        }
+                    }
+                })
+            }
+        }
+        if (error.isNotEmpty()) Text(error, color = mk.dangerText, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** First start: old data? backup password, Google Drive. Can be skipped and done later in Settings. */
+@Composable
+fun SetupScreen(app: MksApp, s: AppSettings, nav: Nav) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableStateOf(0) }
+    var pwd1 by remember { mutableStateOf("") }
+    var pwd2 by remember { mutableStateOf("") }
+    var driveOk by remember { mutableStateOf(s.raw["drive_on"] == "1") }
+    var driveMsg by remember { mutableStateOf("") }
+    var restoreToken by remember { mutableStateOf<String?>(null) }
+    var wantRestore by remember { mutableStateOf(false) }
+    val hasPwd = remember { app.secure.backupPassword() != null }
+
+    val connect = rememberDriveConnect { token, reason ->
+        if (token != null) {
+            if (wantRestore) restoreToken = token
+            else { driveOk = true; scope.launch { app.putSettingSafe("drive_on", "1") } }
+        } else driveMsg = t("Drive இணைக்க முடியல: ", "Could not connect Drive: ") + (reason ?: "")
+    }
+    fun finish() {
+        scope.launch {
+            app.putSettingSafe("setup_done", "1")
+            val today = com.mks.store.domain.Days.today().first
+            nav.resetTo(if (app.db.dao().dayClose(today) == null) listOf(Screen.DayIn) else listOf(Screen.Home))
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        com.mks.store.ui.Awning(200.dp, Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp))
+        Text("MKS Store", color = mk.text, fontSize = 30.sp, fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.CenterHorizontally))
+        when (step) {
+            0 -> {
+                Text(t("வணக்கம்! முதல்ல ஒரு கேள்வி:", "Welcome! First a question:"), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                PillButton(t("புதுசா ஆரம்பி", "Start fresh"), onClick = { step = 1 }, modifier = Modifier.fillMaxWidth(), height = 60.dp)
+                PillButton(t("பழைய data Drive-ல இருக்கு, எடு", "My old data is in Drive, restore it"), onClick = { wantRestore = true; connect() },
+                    color = mk.primaryBg, textColor = mk.primary, modifier = Modifier.fillMaxWidth(), height = 56.dp, fontSize = 15)
+                PillButton(t("பிறகு பார்க்கலாம்", "Skip for now"), onClick = { finish() }, color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth(), height = 48.dp, fontSize = 15)
+                Label(t("Phone folder-ல இருக்கிற backup file-ல இருந்து எடுக்க: Settings → Backup-ல இருந்து எடு.", "To restore from a backup file on the phone: Settings → Restore from backup."))
+            }
+            1 -> {
+                MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), padding = 18.dp) {
+                    Text(t("1. Backup password", "1. Backup password"), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Label(t("Backup இந்த password-ஆல பூட்டப்படும். இதை எங்காவது எழுதி வையுங்க. மறந்தா backup திறக்க முடியாது.", "Backups are locked with this password. Write it down. Without it a backup can't be opened."))
+                    Spacer(Modifier.height(8.dp))
+                    if (hasPwd) Text("✓ " + t("ஏற்கனவே வச்சிருக்கீங்க", "Already set"), color = mk.successText, fontSize = 15.sp)
+                    else {
+                        MkField(pwd1, { pwd1 = it }, "Password", keyboard = KeyboardType.Password)
+                        Spacer(Modifier.height(6.dp))
+                        MkField(pwd2, { pwd2 = it }, t("மறுபடி", "Again"), keyboard = KeyboardType.Password)
+                    }
+                }
+                MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), padding = 18.dp) {
+                    Text(t("2. Google Drive", "2. Google Drive"), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Label(t("ஒவ்வொரு நாளும் Drive-ல \"MKS Store\" folder-ல தானா சேமிக்கும். App இந்த folder-ஐ மட்டும் தான் பார்க்கும்.", "Every day it saves to an \"MKS Store\" folder in your Drive. The app only sees that folder."))
+                    Spacer(Modifier.height(8.dp))
+                    if (driveOk) Text("✓ " + t("Drive இணைஞ்சது", "Drive connected"), color = mk.successText, fontSize = 15.sp)
+                    else PillButton(t("Google-ல sign in பண்ணி இணை", "Sign in with Google"), onClick = { wantRestore = false; driveMsg = ""; connect() }, modifier = Modifier.fillMaxWidth(), height = 52.dp, fontSize = 15)
+                    if (driveMsg.isNotEmpty()) Text(driveMsg, color = mk.dangerText, fontSize = 13.sp)
+                }
+                val pwdOk = hasPwd || (pwd1.length >= 4 && pwd1 == pwd2)
+                if (!hasPwd && pwd1.isNotEmpty() && pwd1 != pwd2) Text(t("Password பொருந்தல", "Passwords don't match"), color = mk.dangerText, fontSize = 14.sp)
+                PillButton(t("முடிஞ்சது", "Done"), icon = Icons.Filled.Check, enabled = pwdOk, modifier = Modifier.fillMaxWidth(), height = 60.dp, onClick = {
+                    if (!hasPwd) app.secure.setBackupPassword(pwd1)
+                    finish()
+                })
+                PillButton(t("பிறகு", "Later"), onClick = { finish() }, color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth(), height = 48.dp, fontSize = 15)
+            }
+        }
+    }
+    restoreToken?.let { tok -> DriveRestoreDialog(app, tok) { restoreToken = null } }
+}
+
+/** Saves a setting without needing an extra import elsewhere. */
+suspend fun MksApp.putSettingSafe(k: String, v: String) = repo.put(k, v)

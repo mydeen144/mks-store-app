@@ -305,3 +305,75 @@ object DayReportPdf {
         try { ctx.startActivity(Intent(i).setPackage("com.google.android.gm")) } catch (_: Exception) { ctx.startActivity(Intent.createChooser(i, null)) }
     }
 }
+
+// ---------------------------------------------------------------- Excel (CSV) and simple list PDF
+
+object DayCsv {
+    private fun cell(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
+    private fun rs(p: Long) = Fmt.plainRupees(p)
+
+    /** One sheet that opens in Excel / Google Sheets, Tamil included (UTF-8 with BOM). */
+    fun make(r: DayReport, ta: Boolean): String {
+        fun t(a: String, b: String) = if (ta) a else b
+        val sb = StringBuilder("﻿")
+        fun row(vararg c: String) { sb.append(c.joinToString(",") { cell(it) }).append("\r\n") }
+        row(t("தேதி", "Date"), Fmt.date(r.day))
+        row(t("விற்பனை", "Sales"), rs(r.sales)); row(t("பில்", "Bills"), "${r.bills}")
+        row(t("ரொக்கம்", "Cash"), rs(r.cash)); row("UPI", rs(r.upi))
+        row(t("நிகர லாபம்", "Net profit"), rs(r.profit))
+        row(t("கல்லா இருக்கணும்", "Drawer should be"), rs(r.expected))
+        row()
+        row(t("பொருள்", "Item"), t("பில்", "Bills"), t("அளவு", "Qty"), t("விற்பனை", "Sales"), t("லாபம்", "Profit"))
+        for (i in r.items) row(i.name, "${i.bills}", Fmt.qty(i.qty, i.unitType), rs(i.sales), rs(i.margin))
+        row()
+        row(t("கடன் entry", "Credit entry"), t("யார்", "Who"), t("நேரம்", "Time"), t("தொகை", "Amount"))
+        for (l in r.ledger) row(l.type, l.name, Fmt.time(l.createdAt), rs(l.amount))
+        row()
+        row(t("வர வேண்டியது", "To receive"), t("நாள்", "Days"), t("தொகை", "Amount"))
+        for (d in r.dueCustomers) row(d.name, "${d.days}", rs(d.amount))
+        row()
+        row(t("கொடுக்க வேண்டியது", "To pay"), t("நாள்", "Days"), t("தொகை", "Amount"))
+        for (d in r.dueSuppliers) row(d.name, "${d.days}", rs(d.amount))
+        row()
+        row(t("செலவு", "Expense"), t("குறிப்பு", "Note"), t("தொகை", "Amount"))
+        for (x in r.expenseList) row(x.category, x.note, rs(x.amountPaise))
+        for (w in r.wasteList) row(t("வீணானது", "Spoiled"), w.name + " " + w.qty, rs(w.value))
+        for (h in r.homeList) row(t("வீட்டுக்கு", "Home use"), h.name + " " + h.qty, rs(h.value))
+        row()
+        row(t("நாளைக்கு வாங்க", "To buy"), t("வித்தது", "Sold"), t("இருப்பு", "Stock"), t("வாங்க", "Buy"))
+        for (b in r.toBuy) row(b.product.nameTa.ifBlank { b.product.nameEn }, Fmt.qty(b.soldToday, b.product.unitType), Fmt.qty(b.stock, b.product.unitType), Fmt.qty(b.suggest, b.product.unitType))
+        return sb.toString()
+    }
+}
+
+object ListPdf {
+    /** A one-column A4 PDF from plain text lines (first line is the title). */
+    fun write(ctx: Context, name: String, text: String): File {
+        val doc = PdfDocument()
+        val lines = text.lines()
+        var pageNo = 0
+        var page: PdfDocument.Page? = null
+        var y = 0f
+        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 16f; typeface = Typeface.DEFAULT_BOLD }
+        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f }
+        for ((i, l) in lines.withIndex()) {
+            if (page == null || y > 800f) {
+                page?.let { doc.finishPage(it) }
+                page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, ++pageNo).create())
+                y = 48f
+            }
+            page!!.canvas.drawText(l, 40f, y, if (i == 0) title else body)
+            y += if (i == 0) 30f else 20f
+        }
+        page?.let { doc.finishPage(it) }
+        val f = File(File(ctx.cacheDir, "bills").apply { mkdirs() }, "$name.pdf")
+        FileOutputStream(f).use { doc.writeTo(it) }
+        doc.close()
+        return f
+    }
+
+    fun share(ctx: Context, f: File) {
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+    }
+}

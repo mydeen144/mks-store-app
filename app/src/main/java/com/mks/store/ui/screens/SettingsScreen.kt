@@ -73,6 +73,13 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var upiId by remember { mutableStateOf(s.raw["upi_id"].orEmpty()) }
     var hasPin by remember { mutableStateOf(runCatching { app.secure.hasPin() }.getOrDefault(false)) }
     var giveDialog by remember { mutableStateOf(false) }
+    var driveForRestore by remember { mutableStateOf(false) }
+    var restoreToken by remember { mutableStateOf<String?>(null) }
+    val connectDrive = rememberDriveConnect { token, reason ->
+        if (token == null) Toast.makeText(ctx, t("Drive இணைக்க முடியல: ", "Could not connect Drive: ") + (reason ?: ""), Toast.LENGTH_LONG).show()
+        else if (driveForRestore) restoreToken = token
+        else { scope.launch { app.putSetting("drive_on", "1") }; Toast.makeText(ctx, t("Drive இணைஞ்சது ✓", "Drive connected ✓"), Toast.LENGTH_SHORT).show() }
+    }
     var ownerPhone by remember { mutableStateOf(s.raw["owner_phone"].orEmpty()) }
     var ownerEmail by remember { mutableStateOf(s.raw["owner_email"].orEmpty()) }
     var printerDialog by remember { mutableStateOf(false) }
@@ -244,6 +251,35 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }
             }
 
+            Section(t("தினசரி சேமிப்பு (Drive + phone folder)", "Daily save (Drive + phone folder)")) {
+                val exportAt = s.raw["export_at"]?.toLongOrNull()
+                val exportErr = s.raw["export_error"].orEmpty()
+                Label(t("ஒவ்வொரு Day Out-க்கும் (மறந்தா இரவு 11:30-க்கு) Drive \"MKS Store\" folder-லயும் phone Documents/MKS Store folder-லயும் backup, PDF, Excel சேமிக்கும்.",
+                    "After every Day Out (or 11:30 PM if missed) the backup, PDF and Excel are saved to the Drive \"MKS Store\" folder and the phone's Documents/MKS Store folder."))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (s.raw["drive_on"] == "1") "✓ " + t("Drive இணைஞ்சிருக்கு", "Drive connected") else t("Drive இணைக்கல", "Drive not connected"),
+                    color = if (s.raw["drive_on"] == "1") mk.successText else mk.dangerText, fontSize = 15.sp
+                )
+                if (exportAt != null) Label(t("கடைசி சேமிப்பு: ", "Last save: ") + Fmt.dateTime(exportAt) + if (exportErr.isNotBlank()) " · ⚠ $exportErr" else " ✓")
+                Spacer(Modifier.height(8.dp))
+                PillButton(if (s.raw["drive_on"] == "1") t("Drive மறுபடி இணை", "Reconnect Drive") else t("Google-ல sign in பண்ணி Drive இணை", "Sign in with Google for Drive"),
+                    onClick = { driveForRestore = false; connectDrive() }, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(t("இப்போ சேமி", "Save now"), enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            val err = com.mks.store.security.DailyExport.run(app, com.mks.store.domain.Days.today().first, t.ta)
+                            busy = false
+                            toast(if (err == null) t("சேமிச்சாச்சு ✓", "Saved ✓") else t("சேமிப்பு பிரச்சனை: ", "Save problem: ") + err)
+                        }
+                    }, color = mk.primaryBg, textColor = mk.primary, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                    PillButton(t("Drive-ல இருந்து எடு", "Restore from Drive"), onClick = { driveForRestore = true; connectDrive() },
+                        color = mk.dangerBg, textColor = mk.dangerText, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                }
+            }
+
             Section(t("Backup (Google Drive)", "Backup (Google Drive)")) {
                 Label(
                     when {
@@ -329,6 +365,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
     }
 
     if (giveDialog) com.mks.store.ui.HandoverSendDialog(app) { giveDialog = false }
+    restoreToken?.let { tok -> DriveRestoreDialog(app, tok) { restoreToken = null } }
     if (printerDialog) {
         val devices = remember { com.mks.store.ui.ThermalPrinter.paired(ctx) }
         MkDialog({ printerDialog = false }) {

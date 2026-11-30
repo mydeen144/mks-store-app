@@ -278,10 +278,10 @@ interface MksDao {
     @Query("SELECT * FROM day_close WHERE day = :day")
     suspend fun dayClose(day: Long): DayClose?
 
-    @Query("SELECT * FROM day_close WHERE closedAt IS NULL AND day < :today ORDER BY day DESC LIMIT 1")
+    @Query("SELECT * FROM day_close WHERE closedAt IS NULL AND leave = 0 AND day < :today ORDER BY day DESC LIMIT 1")
     fun observeOpenOldDay(today: Long): Flow<DayClose?>
 
-    @Query("SELECT * FROM day_close WHERE closedAt IS NOT NULL AND day < :day ORDER BY day DESC LIMIT 1")
+    @Query("SELECT * FROM day_close WHERE closedAt IS NOT NULL AND leave = 0 AND day < :day ORDER BY day DESC LIMIT 1")
     suspend fun lastClosedBefore(day: Long): DayClose?
 
     @Query("SELECT * FROM purchases WHERE createdAt >= :s AND createdAt < :e ORDER BY createdAt")
@@ -289,6 +289,21 @@ interface MksDao {
 
     @Query("SELECT * FROM products")
     suspend fun allProducts(): List<Product>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putSpecialDay(d: SpecialDay)
+
+    @Query("DELETE FROM special_days WHERE day = :day")
+    suspend fun deleteSpecialDay(day: Long)
+
+    @Query("SELECT * FROM special_days WHERE day >= :s AND day < :e ORDER BY day")
+    fun observeSpecialDays(s: Long, e: Long): Flow<List<SpecialDay>>
+
+    @Query("SELECT * FROM special_days WHERE day >= :s AND day < :e ORDER BY day")
+    suspend fun specialDays(s: Long, e: Long): List<SpecialDay>
+
+    @Query("DELETE FROM day_close WHERE day = :day")
+    suspend fun deleteDayClose(day: Long)
 
     // ---------- Settings ----------
     @Query("SELECT * FROM settings")

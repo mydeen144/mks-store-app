@@ -14,6 +14,8 @@ class MksApp : Application() {
         private set
     lateinit var secure: Secure
         private set
+    /** For work that should finish even if the screen is closed (daily export). */
+    val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()

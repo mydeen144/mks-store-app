@@ -233,7 +233,19 @@ data class DayClose(
     val expectedPaise: Long,
     val countedPaise: Long,
     val createdAt: Long,
-    val closedAt: Long? = null
+    val closedAt: Long? = null,
+    /** shop closed that day (leave): no reminders, no Day Out */
+    @ColumnInfo(defaultValue = "0")
+    val leave: Boolean = false
+)
+
+/** A special day the owner added (local temple festival, a wedding nearby…). */
+@Entity(tableName = "special_days")
+data class SpecialDay(
+    @PrimaryKey val day: Long,
+    val title: String,
+    @ColumnInfo(defaultValue = "")
+    val items: String = ""
 )
 
 /** A credit-book line with the person's name, for the day report. */

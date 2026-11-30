@@ -398,9 +398,20 @@ class Repo(private val db: AppDatabase) {
     suspend fun dayIn(day: Long, opening: Long) = db.withTransaction {
         val old = dao.dayClose(day)
         dao.putDayClose(
-            old?.copy(openingPaise = opening)
+            old?.copy(openingPaise = opening, leave = false)
                 ?: DayClose(day = day, openingPaise = opening, expectedPaise = 0, countedPaise = -1, createdAt = now())
         )
+    }
+
+    /** Shop closed that day. [on] = false undoes it. */
+    suspend fun setLeave(day: Long, on: Boolean) = db.withTransaction {
+        val old = dao.dayClose(day)
+        if (on) dao.putDayClose(
+            (old ?: DayClose(day = day, openingPaise = 0, expectedPaise = 0, countedPaise = -1, createdAt = now())).copy(leave = true)
+        ) else if (old != null) {
+            if (old.countedPaise < 0 && old.closedAt == null && old.openingPaise == 0L) dao.deleteDayClose(day)
+            else dao.putDayClose(old.copy(leave = false))
+        }
     }
 
     /** Day Out: what should be there, what was counted. */
@@ -409,7 +420,7 @@ class Repo(private val db: AppDatabase) {
         dao.putDayClose(
             DayClose(
                 day = day, openingPaise = opening, expectedPaise = expected, countedPaise = counted,
-                createdAt = old?.createdAt ?: now(), closedAt = now()
+                createdAt = old?.createdAt ?: now(), closedAt = now(), leave = false
             )
         )
     }

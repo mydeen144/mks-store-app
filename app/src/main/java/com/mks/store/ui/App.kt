@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -69,6 +70,10 @@ sealed interface Screen {
     data object Waste : Screen
     data object ToBuy : Screen
     data class DayClose(val day: Long) : Screen
+    data object DayIn : Screen
+    data object Setup : Screen
+    data class BuyList(val day: Long) : Screen
+    data class History(val day: Long) : Screen
     data object Settings : Screen
 }
 
@@ -134,7 +139,7 @@ class BillingState {
 }
 
 @Composable
-fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit) {
+fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit, openTarget: String? = null, onOpened: () -> Unit = {}) {
     val settingsList by rememberFlow(initial = null as List<Setting>?) { app.db.dao().observeSettings() }
     MksTheme(dark = isSystemInDarkTheme()) {
         val mk = LocalMk.current
@@ -146,7 +151,7 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit) {
                 CompositionLocalProvider(LocalTx provides Tx(settings.ta)) {
                     var splash by remember { mutableStateOf(true) }
                     Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-                        if (locked) LockScreen(app, onUnlock) else MainNav(app, settings)
+                        if (locked) LockScreen(app, onUnlock) else MainNav(app, settings, openTarget, onOpened)
                         if (!locked) UndoBar()
                         if (splash) SplashOverlay { splash = false }
                         if (!splash) CrashReport(app)
@@ -158,7 +163,7 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit) {
 }
 
 @Composable
-private fun MainNav(app: MksApp, s: AppSettings) {
+private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: () -> Unit) {
     val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
     val nav = remember { Nav(stack) }
     val billing = remember { BillingState() }
@@ -172,6 +177,23 @@ private fun MainNav(app: MksApp, s: AppSettings) {
             app.repo.put("seed_v1", "1")
         }
     }
+    // Start page: first-time setup, else Day In when today isn't started yet
+    LaunchedEffect(Unit) {
+        val dao = app.db.dao()
+        val today = com.mks.store.domain.Days.today().first
+        when {
+            dao.setting("setup_done") == null -> nav.resetTo(listOf(Screen.Setup))
+            dao.dayClose(today) == null -> nav.resetTo(listOf(Screen.DayIn))
+        }
+    }
+    // Opened from a reminder
+    LaunchedEffect(openTarget) {
+        when (openTarget) {
+            com.mks.store.work.Reminders.OPEN_DAY_IN -> nav.resetTo(listOf(Screen.DayIn))
+            com.mks.store.work.Reminders.OPEN_DAY_OUT -> nav.resetTo(listOf(Screen.Home, Screen.DayClose(com.mks.store.domain.Days.today().first)))
+        }
+        if (openTarget != null) onOpened()
+    }
     LaunchedEffect(Unit) {
         // Data just came from another phone: forget that phone's backup place
         if (com.mks.store.security.Handover.takeReceived(app)) {
@@ -181,7 +203,10 @@ private fun MainNav(app: MksApp, s: AppSettings) {
     }
     LaunchedEffect(Unit) { UpdateState.available = com.mks.store.security.Updater.check(app) }
 
+    // Tablets: keep a comfortable reading width, centred
+    Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
     AnimatedContent(
+        modifier = Modifier.fillMaxSize().widthIn(max = 760.dp),
         targetState = stack.last(),
         transitionSpec = {
             (fadeIn(tween(220)) + slideInVertically(tween(280)) { it / 14 }) togetherWith fadeOut(tween(120))
@@ -202,6 +227,10 @@ private fun MainNav(app: MksApp, s: AppSettings) {
             Screen.Expenses -> com.mks.store.ui.screens.ExpensesScreen(app, s, nav)
             Screen.ToBuy -> com.mks.store.ui.screens.ToBuyScreen(app, s, nav)
             is Screen.DayClose -> com.mks.store.ui.screens.DayCloseScreen(app, s, nav, screen.day)
+            Screen.DayIn -> com.mks.store.ui.screens.DayInScreen(app, s, nav)
+            Screen.Setup -> com.mks.store.ui.screens.SetupScreen(app, s, nav)
+            is Screen.BuyList -> com.mks.store.ui.screens.BuyListScreen(app, s, nav, screen.day)
+            is Screen.History -> com.mks.store.ui.screens.HistoryScreen(app, s, nav, screen.day)
             Screen.Credit -> CreditScreen(app, s, nav)
             is Screen.Ledger -> LedgerScreen(app, s, nav, screen.partyId)
             Screen.Reports -> ReportsScreen(app, nav)
@@ -209,6 +238,7 @@ private fun MainNav(app: MksApp, s: AppSettings) {
             Screen.Purchases -> PurchasesScreen(app, nav)
             Screen.Settings -> SettingsScreen(app, s, nav)
         }
+    }
     }
 }
 

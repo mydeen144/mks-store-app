@@ -424,7 +424,10 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
                     busy = true
                     scope.launch {
                         app.repo.dayOut(day, open, expected, c)
+                        com.mks.store.work.Reminders.clear(ctx, com.mks.store.work.Reminders.OPEN_DAY_OUT)
                         sendFile = try { makePdf() } catch (e: Exception) { null }
+                        // save the day to the phone folder and Drive (in the background)
+                        app.appScope.launch { com.mks.store.security.DailyExport.run(app, day, t.ta, c) }
                         busy = false
                         if (sendFile == null) Toast.makeText(ctx, t("PDF ஆகல", "Could not make the PDF"), Toast.LENGTH_LONG).show()
                     }
