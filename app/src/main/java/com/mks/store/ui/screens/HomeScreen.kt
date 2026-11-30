@@ -21,6 +21,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Kitchen
@@ -97,9 +101,15 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val wRound by rememberFlow(initial = 0L) { dao.observeRoundOff(week.first, week.second) }
     val wHome by rememberFlow(initial = 0L) { dao.observeHomeUse(week.first, week.second) }
 
-    val profit = margin + roundOff - homeUse
+    val discount by rememberFlow(initial = 0L) { dao.observeDiscount(start, end) }
+    val waste by rememberFlow(initial = 0L) { dao.observeWaste(start, end) }
+    val expenses by rememberFlow(initial = 0L) { dao.observeExpenseTotal(start, end) }
+    val wDiscount by rememberFlow(initial = 0L) { dao.observeDiscount(week.first, week.second) }
+    val wWaste by rememberFlow(initial = 0L) { dao.observeWaste(week.first, week.second) }
+    val wExp by rememberFlow(initial = 0L) { dao.observeExpenseTotal(week.first, week.second) }
+    val profit = com.mks.store.domain.Accounts.profit(margin, roundOff, discount, homeUse, waste, expenses)
     val cashIn = cashSales - upi + collected
-    val weekProfit = wMargin + wRound - wHome
+    val weekProfit = com.mks.store.domain.Accounts.profit(wMargin, wRound, wDiscount, wHome, wWaste, wExp)
     // sales per day, oldest first, last one is today
     val days = remember(weekTotals) {
         (0 until 7).map { i ->
@@ -256,6 +266,15 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
             QuickAction(Icons.Filled.BarChart, "Report", Color(0xFF7C3AED), Modifier.weight(1f)) { nav.tab(Tab.REPORTS) }
             QuickAction(Icons.Filled.Kitchen, t("வீட்டுக்கு", "Home use"), mk.sub, Modifier.weight(1f)) { nav.go(Screen.HomeUse) }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickAction(Icons.Filled.Payments, t("செலவு", "Expenses"), mk.dangerText, Modifier.weight(1f)) { nav.go(Screen.Expenses) }
+            QuickAction(Icons.Filled.DeleteSweep, t("வீணானது", "Spoiled"), mk.warningText, Modifier.weight(1f)) { nav.go(Screen.Waste) }
+            QuickAction(Icons.Filled.Checklist, t("வாங்க list", "To buy"), mk.primary, Modifier.weight(1f)) { nav.go(Screen.ToBuy) }
+        }
+        com.mks.store.ui.PillButton(
+            t("இன்றைய கணக்கு முடி", "Close today's account"), onClick = { nav.go(Screen.DayClose) },
+            icon = Icons.Filled.Lock, color = mk.card, textColor = mk.text, height = 56.dp, fontSize = 16, modifier = Modifier.fillMaxWidth()
+        )
         Spacer(Modifier.height(12.dp))
     }
 }

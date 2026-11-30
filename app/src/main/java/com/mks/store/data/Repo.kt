@@ -122,12 +122,13 @@ class Repo(private val db: AppDatabase) {
      * Saves bill + items + stock movements + credit entry in ONE transaction.
      * If anything fails nothing is saved.
      */
-    suspend fun saveBill(lines: List<CartLine>, partyId: Long?, roundStep: Long, receivedPaise: Long, upi: Boolean = false): BillResult {
+    suspend fun saveBill(lines: List<CartLine>, partyId: Long?, roundStep: Long, receivedPaise: Long, upi: Boolean = false, discountPaise: Long = 0): BillResult {
         require(lines.isNotEmpty()) { "Empty bill" }
         require(receivedPaise >= 0) { "Bad amount" }
         val subtotal = lines.sumOf { it.amount }
-        val total = Pricing.roundBill(subtotal, roundStep)
-        val roundOff = total - subtotal
+        require(discountPaise in 0..subtotal) { "Bad discount" }
+        val total = Pricing.roundBill(subtotal - discountPaise, roundStep)
+        val roundOff = total - (subtotal - discountPaise)
         val credit = if (receivedPaise < total) total - receivedPaise else 0L
         val change = if (receivedPaise > total) receivedPaise - total else 0L
         require(credit == 0L || partyId != null) { "Customer needed for credit" }
@@ -142,7 +143,8 @@ class Repo(private val db: AppDatabase) {
                 Bill(
                     partyId = partyId, subtotalPaise = subtotal, roundOffPaise = roundOff, totalPaise = total,
                     receivedPaise = receivedPaise, changePaise = change, creditPaise = credit, status = status, createdAt = t,
-                    upiPaise = if (upi) minOf(receivedPaise, total) else 0L
+                    upiPaise = if (upi) minOf(receivedPaise, total) else 0L,
+                    discountPaise = discountPaise
                 )
             )
             dao.insertBillItems(lines.map {
@@ -213,12 +215,13 @@ class Repo(private val db: AppDatabase) {
     }
 
     /** Taken home: stock goes down, value at cost is deducted from profit in reports. */
-    suspend fun homeUse(productId: Long, qty: Long) = db.withTransaction {
+    suspend fun homeUse(productId: Long, qty: Long, type: String = MoveType.HOME_USE) = db.withTransaction {
         require(qty > 0)
+        require(type == MoveType.HOME_USE || type == MoveType.WASTE)
         val p = dao.product(productId) ?: return@withTransaction
         val t = now()
         val value = Pricing.amountFor(p.costPaise, qty, p.unitType)
-        dao.insertMove(StockMove(productId = productId, qtyChange = -qty, type = MoveType.HOME_USE, valuePaise = value, refId = null, createdAt = t))
+        dao.insertMove(StockMove(productId = productId, qtyChange = -qty, type = type, valuePaise = value, refId = null, createdAt = t))
         dao.addStock(productId, -qty, t)
     }
 
@@ -289,7 +292,7 @@ class Repo(private val db: AppDatabase) {
     /** Removes a "taken home" entry; the stock goes back. Returns it for undo. */
     suspend fun deleteHomeUse(moveId: Long): StockMove? = db.withTransaction {
         val m = dao.move(moveId) ?: return@withTransaction null
-        if (m.type != MoveType.HOME_USE) return@withTransaction null
+        if (m.type != MoveType.HOME_USE && m.type != MoveType.WASTE) return@withTransaction null
         dao.deleteMove(moveId)
         dao.addStock(m.productId, -m.qtyChange, now())
         m
@@ -314,6 +317,85 @@ class Repo(private val db: AppDatabase) {
         }
         return lines to b.partyId
     }
+
+    // ---------------- Expenses ----------------
+
+    suspend fun addExpense(category: String, amount: Long, note: String) {
+        require(amount > 0)
+        dao.insertExpense(Expense(category = category, amountPaise = amount, note = note.trim(), createdAt = now()))
+    }
+
+    suspend fun deleteExpense(id: Long): Expense? = db.withTransaction {
+        val x = dao.expense(id) ?: return@withTransaction null
+        dao.deleteExpense(id)
+        x
+    }
+
+    suspend fun restoreExpense(x: Expense) = dao.insertExpense(x)
+
+    // ---------------- Customer returns ----------------
+
+    /** How much of each bill line can still come back (sold minus already returned), by line id. */
+    suspend fun returnable(billId: Long): Map<Long, Long> {
+        val items = dao.billItems(billId)
+        val back = dao.returnedItems(billId)
+        val left = HashMap<Long, Long>()
+        val backByProduct = back.groupBy { it.productId }.mapValues { (_, l) -> -l.sumOf { it.qty } }.toMutableMap()
+        for (i in items) {
+            val used = minOf(backByProduct[i.productId] ?: 0L, i.qty)
+            backByProduct[i.productId] = (backByProduct[i.productId] ?: 0L) - used
+            left[i.id] = i.qty - used
+        }
+        return left
+    }
+
+    /**
+     * Goods came back: a RETURN bill with negative amounts, stock goes back up.
+     * [toCredit] = take it off the customer's due instead of giving cash back.
+     * Returns the money value of the return.
+     */
+    suspend fun returnItems(billId: Long, qtyByLine: Map<Long, Long>, toCredit: Boolean): Long = db.withTransaction {
+        val orig = dao.bill(billId) ?: return@withTransaction 0L
+        if (orig.status == BillStatus.CANCELLED || orig.status == BillStatus.RETURN) return@withTransaction 0L
+        val left = returnable(billId)
+        val items = dao.billItems(billId).associateBy { it.id }
+        val lines = qtyByLine.mapNotNull { (lineId, q) ->
+            val i = items[lineId] ?: return@mapNotNull null
+            val qq = minOf(q, left[lineId] ?: 0L)
+            if (qq <= 0 || i.qty <= 0) null else Triple(i, qq, Pricing.roundDiv(i.amountPaise * qq, i.qty) to Pricing.roundDiv(i.costPaise * qq, i.qty))
+        }
+        if (lines.isEmpty()) return@withTransaction 0L
+        val refund = lines.sumOf { it.third.first }
+        val credit = if (toCredit && orig.partyId != null) refund else 0L
+        val t = now()
+        val rid = dao.insertBill(
+            Bill(
+                partyId = orig.partyId, subtotalPaise = -refund, roundOffPaise = 0, totalPaise = -refund,
+                receivedPaise = -(refund - credit), changePaise = 0, creditPaise = -credit, status = BillStatus.RETURN,
+                createdAt = t, returnOf = billId
+            )
+        )
+        dao.insertBillItems(lines.map { (i, q, money) ->
+            BillItem(
+                billId = rid, productId = i.productId, productName = i.productName, unitType = i.unitType, qty = -q,
+                entryMode = i.entryMode, sellRatePaise = i.sellRatePaise, costRatePaise = i.costRatePaise,
+                amountPaise = -money.first, costPaise = -money.second
+            )
+        })
+        for ((i, q, money) in lines) {
+            dao.insertMove(StockMove(productId = i.productId, qtyChange = q, type = MoveType.RETURN, valuePaise = money.second, refId = rid, createdAt = t))
+            dao.addStock(i.productId, q, t)
+        }
+        if (credit > 0 && orig.partyId != null) {
+            dao.insertLedger(LedgerEntry(partyId = orig.partyId, type = LedgerType.CANCEL, amountPaise = -credit, billId = rid, note = "Return · Bill #$billId", createdAt = t))
+        }
+        refund
+    }
+
+    // ---------------- Day close ----------------
+
+    suspend fun closeDay(day: Long, opening: Long, expected: Long, counted: Long) =
+        dao.putDayClose(DayClose(day = day, openingPaise = opening, expectedPaise = expected, countedPaise = counted, createdAt = now()))
 
     // ---------------- Settings ----------------
 

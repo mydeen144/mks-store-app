@@ -434,4 +434,11 @@ class LogicTest {
         assertEquals(10000L, a[0].costPerUnit)
         assertEquals(12000L, a[0].sellPerUnit)
     }
+
+    @Test fun profitAndDrawerCash() {
+        val A = com.mks.store.domain.Accounts
+        assertEquals(60000L - 500 - 2000 - 1500 - 10000 + 50, A.profit(60000, 50, 500, 2000, 1500, 10000))
+        // opening 1000, bills 5000 of which UPI 2000, collected 500, paid supplier 1200 + 300, expenses 400
+        assertEquals(100000L + 300000 + 50000 - 120000 - 30000 - 40000, A.expectedCash(100000, 500000, 200000, 50000, 120000, 30000, 40000))
+    }
 }

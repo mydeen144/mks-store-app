@@ -172,6 +172,7 @@ object BillImage {
 
         // ---- totals
         lr(t("பொருட்கள்", "Items") + ": " + items.size, money(bill.subtotalPaise))
+        if (bill.discountPaise > 0) lr(t("தள்ளுபடி", "Discount"), "-" + money(bill.discountPaise))
         if (bill.roundOffPaise != 0L) lr("Round off", (if (bill.roundOffPaise > 0) "+" else "") + money(bill.roundOffPaise))
         y += 16f * k; double()
         y += 40f * k

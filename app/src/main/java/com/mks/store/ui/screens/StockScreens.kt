@@ -820,7 +820,8 @@ private fun PurchaseLineDialog(p: Product, gramStep: Long, initialQty: Long, ini
 // ---------------------------------------------------------------- Home use
 
 @Composable
-fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav) {
+fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav, waste: Boolean = false) {
+    val moveType = if (waste) com.mks.store.data.MoveType.WASTE else com.mks.store.data.MoveType.HOME_USE
     val mk = LocalMk.current
     val t = LocalTx.current
     val ctx = LocalContext.current
@@ -840,11 +841,14 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val q = Parse.decimal(qty, factor)
     val value = if (p != null && q != null) Pricing.amountFor(p.costPaise, q, p.unitType) else null
     val month = remember { com.mks.store.domain.Days.month() }
-    val recent by rememberFlow(initial = emptyList<com.mks.store.data.StockMove>()) { app.db.dao().observeHomeUseMoves(month.first, month.second) }
+    val recent by rememberFlow(moveType, initial = emptyList<com.mks.store.data.StockMove>()) { app.db.dao().observeMovesOfType(moveType, month.first, month.second) }
     val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
 
     Column(Modifier.fillMaxSize()) {
-        Header(t("வீட்டுக்கு எடுத்தது", "Taken home"), onBack = { nav.back() }, subtitle = t("லாபத்துல இருந்து கழியும்", "Deducted from profit"))
+        Header(
+            if (waste) t("வீணானது / கெட்டுப்போனது", "Spoiled / damaged") else t("வீட்டுக்கு எடுத்தது", "Taken home"),
+            onBack = { nav.back() }, subtitle = t("Stock-லயும் லாபத்துலயும் கழியும்", "Comes off stock and profit")
+        )
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton(
                 p?.let { displayName(it, t.ta) } ?: t("பொருள் தேர்வு", "Pick item"),
@@ -897,7 +901,7 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 val prod = product ?: return@PillButton
                 val qq = q ?: return@PillButton
                 scope.launch {
-                    app.repo.homeUse(prod.id, qq)
+                    app.repo.homeUse(prod.id, qq, moveType)
                     Toast.makeText(ctx, t("சேமிச்சாச்சு", "Saved"), Toast.LENGTH_SHORT).show()
                     qty = ""
                     product = null

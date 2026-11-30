@@ -10,9 +10,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [
         Product::class, PriceHistory::class, Party::class, Bill::class, BillItem::class,
-        Purchase::class, PurchaseItem::class, StockMove::class, LedgerEntry::class, Setting::class
+        Purchase::class, PurchaseItem::class, StockMove::class, LedgerEntry::class, Setting::class,
+        Expense::class, DayClose::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -35,9 +36,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v4: bill discount and returns, shop expenses, day closing. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE bills ADD COLUMN discountPaise INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bills ADD COLUMN returnOf INTEGER")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `expenses` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `category` TEXT NOT NULL, `amountPaise` INTEGER NOT NULL, `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_createdAt` ON `expenses` (`createdAt`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `day_close` (`day` INTEGER NOT NULL, `openingPaise` INTEGER NOT NULL, `expectedPaise` INTEGER NOT NULL, `countedPaise` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`day`))")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

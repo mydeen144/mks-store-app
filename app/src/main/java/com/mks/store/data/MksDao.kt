@@ -129,7 +129,7 @@ interface MksDao {
     @Query("SELECT COALESCE(SUM(totalPaise), 0) FROM bills WHERE status != 'CANCELLED' AND createdAt >= :s AND createdAt < :e")
     fun observeSales(s: Long, e: Long): Flow<Long>
 
-    @Query("SELECT COUNT(*) FROM bills WHERE status != 'CANCELLED' AND createdAt >= :s AND createdAt < :e")
+    @Query("SELECT COUNT(*) FROM bills WHERE status NOT IN ('CANCELLED', 'RETURN') AND createdAt >= :s AND createdAt < :e")
     fun observeBillCount(s: Long, e: Long): Flow<Int>
 
     @Query("SELECT COALESCE(SUM(roundOffPaise), 0) FROM bills WHERE status != 'CANCELLED' AND createdAt >= :s AND createdAt < :e")
@@ -226,6 +226,46 @@ interface MksDao {
 
     @Insert
     suspend fun insertMoveRow(m: StockMove): Long
+
+    // ---------- Part 4: discount, waste, expenses, returns, day close ----------
+    @Query("SELECT COALESCE(SUM(discountPaise), 0) FROM bills WHERE status != 'CANCELLED' AND createdAt >= :s AND createdAt < :e")
+    fun observeDiscount(s: Long, e: Long): Flow<Long>
+
+    @Query("SELECT COALESCE(SUM(valuePaise), 0) FROM stock_moves WHERE type = 'WASTE' AND createdAt >= :s AND createdAt < :e")
+    fun observeWaste(s: Long, e: Long): Flow<Long>
+
+    @Query("SELECT * FROM stock_moves WHERE type = :type AND createdAt >= :s AND createdAt < :e ORDER BY createdAt DESC, id DESC")
+    fun observeMovesOfType(type: String, s: Long, e: Long): Flow<List<StockMove>>
+
+    @Insert
+    suspend fun insertExpense(x: Expense): Long
+
+    @Query("SELECT * FROM expenses WHERE id = :id")
+    suspend fun expense(id: Long): Expense?
+
+    @Query("DELETE FROM expenses WHERE id = :id")
+    suspend fun deleteExpense(id: Long)
+
+    @Query("SELECT * FROM expenses WHERE createdAt >= :s AND createdAt < :e ORDER BY createdAt DESC, id DESC")
+    fun observeExpenses(s: Long, e: Long): Flow<List<Expense>>
+
+    @Query("SELECT COALESCE(SUM(amountPaise), 0) FROM expenses WHERE createdAt >= :s AND createdAt < :e")
+    fun observeExpenseTotal(s: Long, e: Long): Flow<Long>
+
+    @Query("SELECT COALESCE(SUM(paidPaise), 0) FROM purchases WHERE createdAt >= :s AND createdAt < :e")
+    fun observePurchasePaid(s: Long, e: Long): Flow<Long>
+
+    @Query("SELECT bi.* FROM bill_items bi JOIN bills b ON b.id = bi.billId WHERE b.returnOf = :billId AND b.status = 'RETURN'")
+    suspend fun returnedItems(billId: Long): List<BillItem>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putDayClose(d: DayClose)
+
+    @Query("SELECT * FROM day_close ORDER BY day DESC LIMIT 1")
+    suspend fun lastDayClose(): DayClose?
+
+    @Query("SELECT * FROM day_close WHERE day = :day")
+    fun observeDayClose(day: Long): Flow<DayClose?>
 
     // ---------- Settings ----------
     @Query("SELECT * FROM settings")

@@ -84,8 +84,11 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val scope = rememberCoroutineScope()
-    val total = Pricing.roundBill(bill.subtotal, s.roundStep)
-    val roundOff = total - bill.subtotal
+    var discText by remember { mutableStateOf("") }
+    var showDisc by remember { mutableStateOf(false) }
+    val discount = (Parse.money(discText) ?: 0L).coerceIn(0L, bill.subtotal)
+    val total = Pricing.roundBill(bill.subtotal - discount, s.roundStep)
+    val roundOff = total - (bill.subtotal - discount)
 
     var text by remember { mutableStateOf("") }
     var pickParty by remember { mutableStateOf(false) }
@@ -114,7 +117,7 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
         saving = true
         scope.launch {
             try {
-                val res = app.repo.saveBill(bill.lines.toList(), bill.party?.id, s.roundStep, r, upi = upi && r > 0)
+                val res = app.repo.saveBill(bill.lines.toList(), bill.party?.id, s.roundStep, r, upi = upi && r > 0, discountPaise = discount)
                 val partyId = bill.party?.id
                 bill.clear()
                 nav.resetTo(listOf(Screen.Home, Screen.Success(res.billId, res.total, res.received, res.change, res.credit, partyId)))
@@ -131,7 +134,14 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
             MkCard(Modifier.fillMaxWidth(), padding = 20.dp, shape = RoundedCornerShape(32.dp)) {
                 Label(t("மொத்தம்", "Total"))
                 Text(Fmt.rupees(total), color = mk.text, fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                if (discount > 0) Label(t("தள்ளுபடி ", "Discount ") + "− " + Fmt.rupees(discount) + " · " + t("பொருள் ", "items ") + Fmt.rupees(bill.subtotal))
                 if (roundOff != 0L) Label(t("Round off ", "Round off ") + Fmt.rupees(roundOff))
+            }
+            Spacer(Modifier.height(8.dp))
+            if (showDisc || discText.isNotBlank()) {
+                MkField(discText, { discText = it; error = "" }, t("தள்ளுபடி (₹)", "Discount (₹)"), keyboard = KeyboardType.Decimal, suffix = "₹")
+            } else {
+                ChipBtn(t("− தள்ளுபடி கொடு", "− Give discount")) { showDisc = true }
             }
             Spacer(Modifier.height(14.dp))
             com.mks.store.ui.Segmented(listOf(t("ரொக்கம்", "Cash"), "UPI / GPay"), if (upi) 1 else 0, { upi = it == 1; if (upi && received != null && received > total) text = "" })

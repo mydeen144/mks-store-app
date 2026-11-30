@@ -102,7 +102,11 @@ fun ReportsScreen(app: MksApp, nav: Nav) {
     val week = remember { Days.week() }
     val weekTotals by rememberFlow(initial = emptyList<BillTotal>()) { dao.observeBillTotals(week.first, week.second) }
 
-    val profit = margin + roundOff - homeUse
+    val discount by rememberFlow(start, end, initial = 0L) { dao.observeDiscount(start, end) }
+    val waste by rememberFlow(start, end, initial = 0L) { dao.observeWaste(start, end) }
+    val expenses by rememberFlow(start, end, initial = 0L) { dao.observeExpenseTotal(start, end) }
+    val profit = com.mks.store.domain.Accounts.profit(margin, roundOff, discount, homeUse, waste, expenses)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
 
     Column(Modifier.fillMaxSize()) {
         Header(t("Report", "Reports"))
@@ -121,7 +125,10 @@ fun ReportsScreen(app: MksApp, nav: Nav) {
                 ReportRow(t("விற்பனை", "Sales"), Fmt.rupees(sales))
                 ReportRow(t("பொருள் cost", "Cost of items"), "− " + Fmt.rupees(cost))
                 if (roundOff != 0L) ReportRow(t("Round off", "Round off"), Fmt.rupees(roundOff))
+                if (discount != 0L) ReportRow(t("தள்ளுபடி", "Discounts"), "− " + Fmt.rupees(discount))
                 ReportRow(t("வீட்டுக்கு எடுத்தது", "Taken home"), "− " + Fmt.rupees(homeUse))
+                ReportRow(t("வீணானது", "Spoiled"), "− " + Fmt.rupees(waste))
+                ReportRow(t("கடை செலவு", "Shop expenses"), "− " + Fmt.rupees(expenses))
                 HorizontalDivider(Modifier.padding(vertical = 6.dp), color = mk.line)
                 ReportRow(t("லாபம்", "Profit"), Fmt.rupees(profit), bold = true, color = mk.successText)
             }
@@ -158,6 +165,14 @@ fun ReportsScreen(app: MksApp, nav: Nav) {
                 }
                 Spacer(Modifier.height(12.dp))
             }
+            PillButton(t("WhatsApp-ல report அனுப்பு", "Send report on WhatsApp"), onClick = {
+                val text = dailyReportText(t, "MKS Store", start, sales, count, profit, cashSales - upi, upi, creditGiven, collected, expenses, waste, homeUse, null, null)
+                    .replaceFirst(t("இன்றைய கணக்கு", "Day report"), listOf(t("இன்று", "Today"), t("7 நாள்", "7 days"), t("இந்த மாதம்", "This month"))[period])
+                try {
+                    ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text), null))
+                } catch (_: Exception) { }
+            }, color = mk.successBg, textColor = mk.successText, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(12.dp))
             PillButton(t("பில்கள் பார்", "View bills"), onClick = { nav.go(Screen.Bills) }, icon = Icons.Filled.Receipt, color = mk.card, textColor = mk.text, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(12.dp))
         }
@@ -237,6 +252,7 @@ fun BillsScreen(app: MksApp, s: AppSettings, nav: Nav, billing: com.mks.store.ui
                             Text(Fmt.rupees(b.totalPaise), color = if (cancelled) mk.sub else mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             val (label, color) = when (b.status) {
                                 BillStatus.CANCELLED -> t("Cancel", "Cancelled") to mk.dangerText
+                                BillStatus.RETURN -> t("திரும்ப வந்தது", "Return") to mk.primary
                                 BillStatus.CREDIT -> t("கடன்", "Credit") to mk.warningText
                                 BillStatus.PARTIAL -> t("பாதி கடன்", "Part credit") to mk.warningText
                                 else -> t("பணம்", "Paid") to mk.successText
@@ -276,7 +292,10 @@ private fun BillDetailDialog(app: MksApp, s: AppSettings, b: Bill, onDismiss: ()
     var party by remember { mutableStateOf<Party?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var confirmEdit by remember { mutableStateOf(false) }
+    var returning by remember { mutableStateOf(false) }
+    var hasReturns by remember { mutableStateOf(false) }
     LaunchedEffect(b.id) {
+        hasReturns = app.db.dao().returnedItems(b.id).isNotEmpty()
         items = app.db.dao().billItems(b.id)
         party = b.partyId?.let { app.db.dao().party(it) }
     }
@@ -302,15 +321,20 @@ private fun BillDetailDialog(app: MksApp, s: AppSettings, b: Bill, onDismiss: ()
         if (b.creditPaise > 0) ReportRow(t("கடன்", "Credit"), Fmt.rupees(b.creditPaise), color = mk.warningText)
         Spacer(Modifier.height(12.dp))
         if (b.upiPaise > 0) ReportRow("UPI", Fmt.rupees(b.upiPaise))
-        if (b.status != BillStatus.CANCELLED) {
+        if (b.discountPaise > 0) ReportRow(t("தள்ளுபடி", "Discount"), Fmt.rupees(b.discountPaise))
+        if (b.status == BillStatus.RETURN) Label(t("பில் #${b.returnOf}-ல இருந்து திரும்ப வந்தது", "Returned from bill #${b.returnOf}"))
+        if (b.status != BillStatus.CANCELLED && b.status != BillStatus.RETURN) {
             com.mks.store.ui.BillActions(app, s, b.id, Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(t("↩ பொருள் திரும்ப வந்தது", "↩ Customer returned items"), onClick = { returning = true }, color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth(), height = 52.dp, fontSize = 15)
+            Spacer(Modifier.height(8.dp))
+            if (!hasReturns) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(t("மாற்று", "Edit"), onClick = { confirmEdit = true }, icon = Icons.Filled.Edit, color = mk.primaryBg, textColor = mk.primary, modifier = Modifier.weight(1f), height = 52.dp, fontSize = 15)
                 PillButton(t("Cancel", "Cancel"), onClick = { confirm = true }, color = mk.dangerBg, textColor = mk.dangerText, modifier = Modifier.weight(1f), height = 52.dp, fontSize = 15)
             }
         }
     }
+    if (returning) ReturnDialog(app, b, items, party, onDismiss = { returning = false })
     if (confirmEdit) {
         ConfirmDialog(
             t("பில்லை மாற்றவா?", "Edit this bill?"),
@@ -377,5 +401,61 @@ private fun MonthBars(totals: List<BillTotal>, monthStart: Long) {
                 Text(if (dayNo == 1 || dayNo % 5 == 0 || today) "$dayNo" else "", color = if (today) mk.primary else mk.sub, fontSize = 10.sp, maxLines = 1)
             }
         }
+    }
+}
+
+
+/** Pick how much of each item came back; money goes back as cash or off the customer's due. */
+@Composable
+private fun ReturnDialog(app: MksApp, b: Bill, items: List<BillItem>, party: Party?, onDismiss: () -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val scope = rememberCoroutineScope()
+    var left by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+    val chosen = remember { androidx.compose.runtime.mutableStateMapOf<Long, String>() }
+    var toCredit by remember { mutableStateOf(party != null && b.creditPaise > 0) }
+    LaunchedEffect(b.id) { left = app.repo.returnable(b.id) }
+
+    fun qtyOf(i: BillItem): Long {
+        val txt = chosen[i.id].orEmpty()
+        val f = if (i.unitType == com.mks.store.data.UnitType.PIECE) 1L else 1000L
+        return (com.mks.store.domain.Parse.decimal(txt, f) ?: 0L).coerceAtMost(left[i.id] ?: 0L)
+    }
+    val refund = items.sumOf { i -> val q = qtyOf(i); if (q > 0 && i.qty > 0) com.mks.store.domain.Pricing.roundDiv(i.amountPaise * q, i.qty) else 0L }
+
+    MkDialog(onDismiss) {
+        DialogTitle(t("திரும்ப வந்த பொருள்", "Items returned"))
+        Label(t("எவ்வளவு திரும்ப வந்ததுன்னு போடுங்க (kg / L / எண்ணம்)", "Enter how much came back (kg / L / pcs)"))
+        Spacer(Modifier.height(8.dp))
+        Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+        for (i in items) {
+            val max = left[i.id] ?: 0L
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(i.productName, color = mk.text, fontSize = 15.sp)
+                    Label(t("வாங்கினது ", "Bought ") + Fmt.qty(i.qty, i.unitType) + if (max < i.qty) t(" · மீதி ", " · left ") + Fmt.qty(max, i.unitType) else "")
+                }
+                Box(Modifier.width(100.dp)) {
+                    com.mks.store.ui.MkField(chosen[i.id].orEmpty(), { chosen[i.id] = it }, "0",
+                        keyboard = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                        suffix = when (i.unitType) { com.mks.store.data.UnitType.WEIGHT -> "kg"; com.mks.store.data.UnitType.VOLUME -> "L"; else -> "pcs" })
+                }
+            }
+        }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (party != null) {
+            com.mks.store.ui.Segmented(listOf(t("பணம் திருப்பி கொடு", "Give cash back"), t("கடனில் கழி", "Take off due")), if (toCredit) 1 else 0, { toCredit = it == 1 })
+            Spacer(Modifier.height(8.dp))
+        }
+        Text(
+            (if (toCredit) t("கடனில் கழியும்: ", "Off the due: ") else t("திருப்பி கொடுக்க: ", "Give back: ")) + Fmt.rupees(refund),
+            color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(12.dp))
+        PillButton(t("சேமி", "Save"), enabled = refund > 0, modifier = Modifier.fillMaxWidth(), onClick = {
+            val map = items.associate { it.id to qtyOf(it) }.filterValues { it > 0 }
+            scope.launch { app.repo.returnItems(b.id, map, toCredit); onDismiss() }
+        })
     }
 }

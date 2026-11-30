@@ -35,6 +35,8 @@ object BillStatus {
     const val CREDIT = "CREDIT"
     const val PARTIAL = "PARTIAL"
     const val CANCELLED = "CANCELLED"
+    /** goods brought back by a customer: amounts are negative */
+    const val RETURN = "RETURN"
 }
 
 object EntryMode {
@@ -48,6 +50,9 @@ object MoveType {
     const val HOME_USE = "HOME_USE"
     const val ADJUST = "ADJUST"
     const val CANCEL = "CANCEL"
+    /** spoiled / damaged / expired: off stock and off profit */
+    const val WASTE = "WASTE"
+    const val RETURN = "RETURN"
 }
 
 /**
@@ -118,7 +123,12 @@ data class Bill(
     val createdAt: Long,
     /** part of the money received by UPI (GPay / PhonePe), the rest was cash */
     @ColumnInfo(defaultValue = "0")
-    val upiPaise: Long = 0
+    val upiPaise: Long = 0,
+    /** discount given on this bill (taken off before round-off) */
+    @ColumnInfo(defaultValue = "0")
+    val discountPaise: Long = 0,
+    /** for a RETURN: the bill the goods came from */
+    val returnOf: Long? = null
 )
 
 @Entity(tableName = "bill_items", indices = [Index("billId"), Index("productId")])
@@ -198,4 +208,24 @@ data class ItemStat(
     val qty: Long,
     val sales: Long,
     val margin: Long
+)
+
+/** Shop running costs: rent, current, transport, wages… They come off the profit. */
+@Entity(tableName = "expenses", indices = [Index("createdAt")])
+data class Expense(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val category: String,
+    val amountPaise: Long,
+    val note: String = "",
+    val createdAt: Long
+)
+
+/** End-of-day cash count. [day] = start of that day (ms). */
+@Entity(tableName = "day_close")
+data class DayClose(
+    @PrimaryKey val day: Long,
+    val openingPaise: Long,
+    val expectedPaise: Long,
+    val countedPaise: Long,
+    val createdAt: Long
 )
