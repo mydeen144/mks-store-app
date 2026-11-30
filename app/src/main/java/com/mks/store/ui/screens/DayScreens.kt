@@ -90,6 +90,10 @@ suspend fun lastWorkingDay(app: MksApp, today: Long): Long {
     return Days.addDays(today, -1)
 }
 
+/** "7:00 AM–10:00 AM, 4:00 PM–" */
+fun sessionsText(d: DayClose): String =
+    d.sessionList().joinToString(", ") { (o, c) -> Fmt.time(o) + "–" + (c?.let { Fmt.time(it) } ?: "") }
+
 private fun dayName(ms: Long, ta: Boolean): String {
     val c = java.util.Calendar.getInstance().apply { timeInMillis = ms }
     val ta7 = listOf("ஞாயிறு", "திங்கள்", "செவ்வாய்", "புதன்", "வியாழன்", "வெள்ளி", "சனி")
@@ -167,9 +171,23 @@ fun DayInScreen(app: MksApp, s: AppSettings, nav: Nav) {
                     PillButton(t("லீவு இல்ல, திறந்தாச்சு", "Not a leave, shop is open"), onClick = { scope.launch { app.repo.setLeave(today, false) } },
                         color = mk.primaryBg, textColor = mk.primary, modifier = Modifier.fillMaxWidth())
                 }
+                done && r!!.closedAt != null -> MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), padding = 20.dp) {
+                    Text(t("இன்று முடிஞ்சது ✓", "Closed for now ✓"), color = mk.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(t("திறந்த நேரம்: ", "Open: ") + sessionsText(r), color = mk.sub, fontSize = 14.sp)
+                    Text(t("Day Out-ல எண்ணியது ", "Counted at Day Out ") + Fmt.rupees(r.countedPaise.coerceAtLeast(0)), color = mk.sub, fontSize = 14.sp)
+                    Spacer(Modifier.height(12.dp))
+                    PillButton("🔓 " + t("மறுபடி Day In (கடை திற)", "Day In again (open shop)"), modifier = Modifier.fillMaxWidth(), onClick = {
+                        scope.launch {
+                            app.repo.dayIn(today, r.openingPaise)
+                            nav.resetTo(listOf(Screen.Home))
+                        }
+                    })
+                    Spacer(Modifier.height(6.dp))
+                    Label(t("பார்க்க மட்டும்னா கீழ Dashboard போங்க. Entry போட மறுபடி Day In வேணும்.", "To only look, go to the dashboard below. Entries need Day In again."))
+                }
                 done -> MkCard(Modifier.fillMaxWidth(), color = mk.successBg, shape = RoundedCornerShape(26.dp), padding = 20.dp) {
                     Text("Day In ✓ " + Fmt.time(r!!.createdAt), color = mk.successText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text(t("கல்லா ", "Drawer ") + Fmt.rupees(r.openingPaise), color = mk.successText, fontSize = 15.sp)
+                    Text(t("கல்லா ", "Drawer ") + Fmt.rupees(r.openingPaise) + " · " + sessionsText(r), color = mk.successText, fontSize = 15.sp)
                 }
                 else -> MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), padding = 20.dp) {
                     Text(t("கல்லாவில் எவ்வளவு இருக்கு?", "How much is in the drawer?"), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -192,7 +210,7 @@ fun DayInScreen(app: MksApp, s: AppSettings, nav: Nav) {
             Spacer(Modifier.height(8.dp))
         }
         PillButton(
-            if (done || leave) t("Dashboard போ", "Go to dashboard") else "Day In",
+            if (done || leave) t("Dashboard பார்", "View dashboard") else "Day In",
             icon = if (done || leave) null else Icons.Filled.Check,
             enabled = done || leave || v != null, height = 64.dp, fontSize = 19,
             modifier = Modifier.fillMaxWidth().padding(16.dp),

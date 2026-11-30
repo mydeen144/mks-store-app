@@ -32,7 +32,7 @@ data class DayReport(
     val sales: Long, val bills: Int, val cash: Long, val upi: Long, val discount: Long, val returns: Long,
     val roundOff: Long, val margin: Long, val homeUse: Long, val waste: Long, val expenses: Long, val profit: Long,
     val creditGiven: Long, val collected: Long, val purchases: Long, val purchasePaid: Long, val supplierPaid: Long,
-    val opening: Long, val openedAt: Long?, val expected: Long,
+    val opening: Long, val openedAt: Long?, val expected: Long, val openTimes: String = "",
     val items: List<ItemStat>,
     val ledger: List<LedgerRow>,
     val dueCustomers: List<Due>, val dueSuppliers: List<Due>,
@@ -110,6 +110,7 @@ suspend fun collectDayReport(app: MksApp, day: Long): DayReport = withContext(Di
         expenses = expenses, profit = Accounts.profit(margin, roundOff, discount, homeUse, waste, expenses),
         creditGiven = creditGiven, collected = collected, purchases = purchases, purchasePaid = purchasePaid, supplierPaid = supplierPaid,
         opening = opening, openedAt = dc?.createdAt,
+        openTimes = dc?.let { com.mks.store.ui.screens.sessionsText(it) } ?: "",
         expected = Accounts.expectedCash(opening, billMoney, upi, collected, purchasePaid, supplierPaid, expenses),
         items = items, ledger = dao.ledgerRows(s, e),
         dueCustomers = dues(PartyType.CUSTOMER), dueSuppliers = dues(PartyType.SUPPLIER),
@@ -179,7 +180,7 @@ object DayReportPdf {
         // Title
         c!!.drawText(shop.name.uppercase(), M, y + 14f, paint(22f, true)); y += 34f
         c!!.drawText(t("தினசரி கணக்கு — A to Z", "Day report — A to Z") + " · " + Fmt.date(r.day), M, y, paint(12f, true)); y += 16f
-        val openTxt = r.openedAt?.let { t("Day In ", "Day In ") + Fmt.time(it) } ?: t("Day In பண்ணல", "No Day In")
+        val openTxt = if (r.openTimes.isNotBlank()) t("திறந்த நேரம் ", "Open ") + r.openTimes else t("Day In பண்ணல", "No Day In")
         c!!.drawText(openTxt + " · " + t("அனுப்பியது ", "Made ") + Fmt.dateTime(System.currentTimeMillis()), M, y, small); y += 8f
 
         heading(t("1. சுருக்கம்", "1. Summary"))

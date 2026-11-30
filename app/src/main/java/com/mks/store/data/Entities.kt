@@ -236,8 +236,21 @@ data class DayClose(
     val closedAt: Long? = null,
     /** shop closed that day (leave): no reminders, no Day Out */
     @ColumnInfo(defaultValue = "0")
-    val leave: Boolean = false
-)
+    val leave: Boolean = false,
+    /** open-close times of the day, "openMs-closeMs;openMs-" (the shop can open again after Day Out) */
+    @ColumnInfo(defaultValue = "")
+    val sessions: String = ""
+) {
+    /** (open, close or null while open) */
+    fun sessionList(): List<Pair<Long, Long?>> {
+        if (sessions.isBlank()) return listOf(createdAt to closedAt)
+        return sessions.split(';').filter { it.isNotBlank() }.mapNotNull { part ->
+            val a = part.split('-')
+            val o = a.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
+            o to a.getOrNull(1)?.toLongOrNull()
+        }
+    }
+}
 
 /** A special day the owner added (local temple festival, a wedding nearby…). */
 @Entity(tableName = "special_days")

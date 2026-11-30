@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import com.mks.store.MksApp
+import kotlinx.coroutines.launch
 import com.mks.store.data.CartLine
 import com.mks.store.data.Party
 import com.mks.store.data.Setting
@@ -77,10 +78,23 @@ sealed interface Screen {
     data object Settings : Screen
 }
 
+/** Is the shop open right now (Day In done, not closed, not a leave)? Entry screens need it. */
+object DayState {
+    var open by mutableStateOf(true)
+    /** what to do once the shop is opened (set when an entry was tried while closed) */
+    var pending by mutableStateOf<(() -> Unit)?>(null)
+
+    /** Runs [action] if the shop is open, else asks for Day In first. */
+    fun needOpen(action: () -> Unit) {
+        if (open) action() else pending = action
+    }
+}
+
 class Nav(private val stack: SnapshotStateList<Screen>) {
     val size: Int get() = stack.size
     fun go(s: Screen) {
-        stack.add(s)
+        val entry = s is Screen.Billing || s is Screen.Purchase || s is Screen.Expenses || s is Screen.Waste || s is Screen.HomeUse
+        if (entry) DayState.needOpen { stack.add(s) } else stack.add(s)
     }
 
     fun back() {
@@ -186,6 +200,42 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
             dao.dayClose(today) == null -> nav.resetTo(listOf(Screen.DayIn))
         }
     }
+    // Keep "is the shop open" up to date
+    val todayStart = remember { com.mks.store.domain.Days.today().first }
+    val todayRow by rememberFlow(initial = null as com.mks.store.data.DayClose?) { app.db.dao().observeDayClose(todayStart) }
+    var rowLoaded by remember { mutableStateOf(false) }
+    LaunchedEffect(todayRow) { rowLoaded = true }
+    val openNow = !rowLoaded || todayRow.let { it != null && !it.leave && it.closedAt == null }
+    androidx.compose.runtime.SideEffect { DayState.open = openNow }
+    DayState.pending?.let { action ->
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val t = LocalTx.current
+        val row = todayRow
+        MkDialog({ DayState.pending = null }) {
+            DialogTitle(if (row?.closedAt != null) t("கடை மூடியிருக்கு", "Shop is closed") else t("இன்னும் Day In பண்ணல", "No Day In yet"))
+            androidx.compose.material3.Text(
+                t("Entry போட Day In வேணும். பார்க்க மட்டும்னா வேண்டாம்.", "Entries need Day In. Viewing doesn't."),
+                color = LocalMk.current.text, fontSize = 15.sp
+            )
+            Spacer(Modifier.height(14.dp))
+            PillButton(
+                if (row?.closedAt != null) "🔓 " + t("மறுபடி Day In பண்ணி தொடரு", "Open again and continue") else t("Day In பண்ணு", "Do Day In"),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    DayState.pending = null
+                    if (row == null || (row.leave && row.closedAt == null)) nav.resetTo(listOf(Screen.DayIn))
+                    else scope.launch {
+                        app.repo.dayIn(todayStart, row.openingPaise)
+                        DayState.open = true
+                        action()
+                    }
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            PillButton(t("வேண்டாம்", "Not now"), onClick = { DayState.pending = null }, color = LocalMk.current.card2, textColor = LocalMk.current.text, modifier = Modifier.fillMaxWidth())
+        }
+    }
+
     // Opened from a reminder
     LaunchedEffect(openTarget) {
         when (openTarget) {

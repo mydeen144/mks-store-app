@@ -394,13 +394,22 @@ class Repo(private val db: AppDatabase) {
 
     // ---------------- Day close ----------------
 
-    /** Day In: the cash counted in the drawer when the shop opens. */
+    /**
+     * Day In. First time in the day: [opening] = cash counted in the drawer.
+     * After a Day Out the same day it opens again (the drawer was counted at Day Out).
+     */
     suspend fun dayIn(day: Long, opening: Long) = db.withTransaction {
         val old = dao.dayClose(day)
-        dao.putDayClose(
-            old?.copy(openingPaise = opening, leave = false)
-                ?: DayClose(day = day, openingPaise = opening, expectedPaise = 0, countedPaise = -1, createdAt = now())
-        )
+        val t = now()
+        when {
+            old == null -> dao.putDayClose(DayClose(day = day, openingPaise = opening, expectedPaise = 0, countedPaise = -1, createdAt = t, sessions = "$t-"))
+            old.closedAt != null -> {
+                val past = old.sessions.ifBlank { "${old.createdAt}-${old.closedAt}" }
+                dao.putDayClose(old.copy(closedAt = null, leave = false, sessions = "$past;$t-"))
+            }
+            old.leave && old.sessions.isBlank() -> dao.putDayClose(old.copy(openingPaise = opening, leave = false, createdAt = t, sessions = "$t-"))
+            else -> dao.putDayClose(old.copy(openingPaise = opening, leave = false, sessions = old.sessions.ifBlank { "${old.createdAt}-" }))
+        }
     }
 
     /** Shop closed that day. [on] = false undoes it. */
@@ -414,13 +423,16 @@ class Repo(private val db: AppDatabase) {
         }
     }
 
-    /** Day Out: what should be there, what was counted. */
+    /** Day Out: what should be there, what was counted. Closes the open part of the day. */
     suspend fun dayOut(day: Long, opening: Long, expected: Long, counted: Long) = db.withTransaction {
         val old = dao.dayClose(day)
+        val t = now()
+        val base = old?.sessions?.ifBlank { "${old.createdAt}-" } ?: "$t-"
+        val sessions = if (base.endsWith("-")) base + t else base
         dao.putDayClose(
             DayClose(
                 day = day, openingPaise = opening, expectedPaise = expected, countedPaise = counted,
-                createdAt = old?.createdAt ?: now(), closedAt = now(), leave = false
+                createdAt = old?.createdAt ?: t, closedAt = t, leave = false, sessions = sessions
             )
         )
     }

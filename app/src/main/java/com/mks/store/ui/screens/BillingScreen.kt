@@ -242,7 +242,17 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         }
     }
 
-    adding?.let { p ->
+    // An item with no price yet: ask the price first, then add as usual
+    val needPrice = adding?.takeIf { sellRateOf(it) <= 0L }
+    needPrice?.let { p ->
+        PriceAskDialog(p, onDismiss = { adding = null }) { sell, cost ->
+            scope.launch {
+                app.repo.updateCosts(mapOf(p.id to (cost ?: sell)), mapOf(p.id to sell))
+                adding = app.db.dao().product(p.id)
+            }
+        }
+    }
+    adding?.takeIf { sellRateOf(it) > 0L }?.let { p ->
         AddItemDialog(p, s.gramStep, onDismiss = { adding = null }) { line ->
             bill.lines.add(line)
             adding = null
@@ -263,8 +273,9 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
             // Owner corrected the item: remember what was said, so next time it is found directly
             scope.launch { app.repo.addAlias(product.id, said) }
         }, onAdd = { lines ->
-            bill.lines.addAll(lines)
+            bill.lines.addAll(lines.filter { it.amount > 0 })
             voiceResults = emptyList()
+            lines.firstOrNull { it.amount <= 0 }?.let { adding = it.product }
         }, onAgain = { voiceResults = emptyList(); listen() })
     }
 
@@ -512,5 +523,31 @@ private fun ProductPickerDialogInline(products: List<Product>, onPick: (Product)
                 }
             }
         }
+    }
+}
+
+
+/** "This item has no price yet": selling price per kg / L / piece, buying price optional. */
+@Composable
+private fun PriceAskDialog(p: Product, onDismiss: () -> Unit, onSave: (sell: Long, cost: Long?) -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    var sell by remember { mutableStateOf("") }
+    var cost by remember { mutableStateOf("") }
+    val unit = Fmt.rateUnit(p.unitType)
+    val sv = Parse.money(sell)
+    val cv = Parse.money(cost)
+    com.mks.store.ui.MkDialog(onDismiss) {
+        com.mks.store.ui.DialogTitle(displayName(p, t.ta))
+        Text(t("இதுக்கு இன்னும் விலை போடல. இப்போ சொல்லுங்க:", "This item has no price yet. Enter it now:"), color = mk.text, fontSize = 15.sp)
+        Spacer(Modifier.height(10.dp))
+        com.mks.store.ui.MkField(sell, { sell = it }, t("விக்கிற விலை", "Selling price"), keyboard = KeyboardType.Decimal, suffix = "₹$unit")
+        Spacer(Modifier.height(8.dp))
+        com.mks.store.ui.MkField(cost, { cost = it }, t("வாங்கின விலை (தெரிஞ்சா)", "Buying price (if known)"), keyboard = KeyboardType.Decimal, suffix = "₹$unit")
+        Label(t("வாங்கின விலை போடலைன்னா லாபம் ₹0-ஆ கணக்காகும். பிறகு மாத்தலாம்.", "Without a buying price the profit counts as ₹0. You can change it later."))
+        Spacer(Modifier.height(12.dp))
+        PillButton(t("சேமி, பில்லில் சேர்", "Save and add"), enabled = sv != null && sv > 0 && (cv == null || cv <= sv), modifier = Modifier.fillMaxWidth(), onClick = {
+            onSave(sv ?: return@PillButton, cv)
+        })
     }
 }

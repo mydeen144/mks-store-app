@@ -282,6 +282,7 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
     var markEmpty by remember { mutableStateOf(false) }
     var sendFile by remember { mutableStateOf<java.io.File?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var goDayIn by remember { mutableStateOf(false) }
 
     LaunchedEffect(refresh) {
         val rep = com.mks.store.ui.collectDayReport(app, day)
@@ -298,7 +299,7 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
     fun makePdf(): java.io.File? = rep?.let { com.mks.store.ui.DayReportPdf.write(ctx, com.mks.store.ui.shopInfo(s), it.copy(opening = open, expected = expected), count, t.ta) }
 
     Column(Modifier.fillMaxSize()) {
-        Header("Day Out", onBack = { nav.back() }, subtitle = Fmt.date(day) + (if (closed?.closedAt != null) " · " + t("முடிஞ்சது ✓", "closed ✓") else ""))
+        Header("Day Out", onBack = { nav.back() }, subtitle = Fmt.date(day) + (closed?.let { " · " + sessionsText(it) } ?: ""))
         if (rep == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
         } else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -426,6 +427,8 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
                         app.repo.dayOut(day, open, expected, c)
                         com.mks.store.work.Reminders.clear(ctx, com.mks.store.work.Reminders.OPEN_DAY_OUT)
                         sendFile = try { makePdf() } catch (e: Exception) { null }
+                        goDayIn = day == Days.today().first
+                        if (sendFile == null && goDayIn) nav.resetTo(listOf(com.mks.store.ui.Screen.DayIn))
                         // save the day to the phone folder and Drive (in the background)
                         app.appScope.launch { com.mks.store.security.DailyExport.run(app, day, t.ta, c) }
                         busy = false
@@ -451,7 +454,11 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
         val owner = s.raw["owner_phone"].orEmpty()
         val email = s.raw["owner_email"].orEmpty()
         val title = s.shopName + " · " + t("தினசரி கணக்கு ", "Day report ") + Fmt.date(day)
-        com.mks.store.ui.MkDialog({ sendFile = null }) {
+        fun closeSend() {
+            sendFile = null
+            if (goDayIn) nav.resetTo(listOf(com.mks.store.ui.Screen.DayIn))
+        }
+        com.mks.store.ui.MkDialog({ closeSend() }) {
             com.mks.store.ui.DialogTitle(if (closed?.closedAt != null) t("Day Out ஆச்சு ✓", "Day Out done ✓") else t("Report ரெடி", "Report ready"))
             Text(t("A to Z முழு கணக்கு PDF-ஆ ரெடி. எங்க அனுப்பணும்?", "The full A-to-Z report PDF is ready. Where to send it?"), color = mk.text, fontSize = 15.sp)
             if (owner.isBlank() && email.isBlank()) Label(t("Settings → Report அனுப்ப-ல உங்க WhatsApp நம்பர் / mail போட்டா நேரா அங்க போகும்.", "Add your WhatsApp number / email in Settings → Report to send straight there."))
@@ -463,6 +470,8 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
             PillButton("Mail" + if (email.isNotBlank()) " · $email" else "", color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth(), onClick = {
                 try { com.mks.store.ui.DayReportPdf.sendMail(ctx, f, email, title, title) } catch (_: Exception) { }
             })
+            Spacer(Modifier.height(8.dp))
+            PillButton(t("முடிஞ்சது", "Done"), color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth(), onClick = { closeSend() })
         }
     }
 }

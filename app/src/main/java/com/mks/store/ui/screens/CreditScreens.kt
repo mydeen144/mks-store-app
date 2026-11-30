@@ -286,10 +286,10 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton(
                         if (isCustomer) t("பணம் வந்தது", "Got paid") else t("பணம் கொடுத்தேன்", "Paid"),
-                        onClick = { payDialog = true }, modifier = Modifier.weight(1f), height = 52.dp, fontSize = 15
+                        onClick = { com.mks.store.ui.DayState.needOpen { payDialog = true } }, modifier = Modifier.weight(1f), height = 52.dp, fontSize = 15
                     )
                     PillButton(
-                        t("கடன் சேர்", "Add due"), onClick = { creditDialog = true }, icon = Icons.Filled.Add,
+                        t("கடன் சேர்", "Add due"), onClick = { com.mks.store.ui.DayState.needOpen { creditDialog = true } }, icon = Icons.Filled.Add,
                         color = mk.card, textColor = mk.text, modifier = Modifier.weight(1f), height = 52.dp, fontSize = 15
                     )
                 }

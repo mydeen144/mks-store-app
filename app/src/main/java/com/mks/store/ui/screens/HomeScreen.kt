@@ -153,7 +153,7 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
         when {
             td == null -> Alert(Icons.Filled.Lock, mk.primary, mk.primaryBg, t("Day In பண்ணல · இப்போ பண்ணு", "No Day In yet · do it now")) { nav.go(Screen.DayIn) }
             td.leave -> Alert(Icons.Filled.Check, mk.warningText, mk.warningBg, "🌴 " + t("இன்று லீவு · மாத்த தட்டுங்க", "Leave today · tap to change")) { nav.go(Screen.DayIn) }
-            td.closedAt != null -> Alert(Icons.Filled.Check, mk.successText, mk.successBg, t("இன்று முடிஞ்சது ✓ · மறுபடி பார்", "Today closed ✓ · open again")) { nav.go(Screen.DayClose(start)) }
+            td.closedAt != null -> Alert(Icons.Filled.Lock, mk.primary, mk.primaryBg, t("கடை மூடியிருக்கு · 🔓 மறுபடி Day In", "Shop closed · 🔓 Day In again")) { nav.go(Screen.DayIn) }
             else -> Text("Day In ✓ " + Fmt.time(td.createdAt) + " · " + t("கல்லா ", "drawer ") + Fmt.rupees(td.openingPaise), color = mk.successText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
 
