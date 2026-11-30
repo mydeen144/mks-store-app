@@ -441,4 +441,13 @@ class LogicTest {
         // opening 1000, bills 5000 of which UPI 2000, collected 500, paid supplier 1200 + 300, expenses 400
         assertEquals(100000L + 300000 + 50000 - 120000 - 30000 - 40000, A.expectedCash(100000, 500000, 200000, 50000, 120000, 30000, 40000))
     }
+
+    @Test fun moonAndFestivals() {
+        val F = com.mks.store.domain.Festivals
+        val days = F.between(F.dayStart(2026, 11, 1), F.dayStart(2027, 9, 1)).associate { it.day to it.en }
+        assertEquals("Pournami (full moon)", days[F.dayStart(2026, 11, 24)]) // Karthigai Deepam 2026 full moon
+        assertEquals("Thai Amavasai", days[F.dayStart(2027, 2, 6)])
+        assertEquals("Aadi Amavasai", days[F.dayStart(2027, 8, 2)])
+        assertEquals("Pongal", days[F.dayStart(2027, 1, 15)])
+    }
 }
