@@ -91,6 +91,8 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
     var pickParty by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var upi by remember { mutableStateOf(false) }
+    val upiId = s.raw["upi_id"].orEmpty()
 
     // Empty box = customer gave exact money.
     val received = if (text.isBlank()) total else Parse.money(text)
@@ -112,7 +114,7 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
         saving = true
         scope.launch {
             try {
-                val res = app.repo.saveBill(bill.lines.toList(), bill.party?.id, s.roundStep, r)
+                val res = app.repo.saveBill(bill.lines.toList(), bill.party?.id, s.roundStep, r, upi = upi && r > 0)
                 val partyId = bill.party?.id
                 bill.clear()
                 nav.resetTo(listOf(Screen.Home, Screen.Success(res.billId, res.total, res.received, res.change, res.credit, partyId)))
@@ -132,12 +134,43 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
                 if (roundOff != 0L) Label(t("Round off ", "Round off ") + Fmt.rupees(roundOff))
             }
             Spacer(Modifier.height(14.dp))
-            MkField(text, { text = it; error = "" }, t("Customer கொடுத்தது (₹)", "Customer gave (₹)"), keyboard = KeyboardType.Decimal)
-            Spacer(Modifier.height(10.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChipBtn(t("சரியா", "Exact"), selected = text.isBlank()) { text = "" }
-                notes.forEach { n -> ChipBtn(Fmt.rupees(n), selected = received == n && text.isNotBlank()) { text = (n / 100).toString() } }
-                ChipBtn(t("முழு கடன்", "Full credit"), selected = text == "0") { text = "0" }
+            com.mks.store.ui.Segmented(listOf(t("ரொக்கம்", "Cash"), "UPI / GPay"), if (upi) 1 else 0, { upi = it == 1; if (upi && received != null && received > total) text = "" })
+            Spacer(Modifier.height(12.dp))
+            if (upi) {
+                val amt = (received ?: total).coerceAtMost(total)
+                if (com.mks.store.domain.Upi.valid(upiId)) {
+                    MkCard(Modifier.fillMaxWidth(), padding = 18.dp, shape = RoundedCornerShape(28.dp)) {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (amt > 0) {
+                                com.mks.store.ui.QrCode(com.mks.store.domain.Upi.link(upiId, s.shopName, amt, "MKS bill"), 220.dp)
+                                Spacer(Modifier.height(8.dp))
+                                Text(t("GPay / PhonePe-ல scan பண்ணுங்க", "Scan with GPay / PhonePe"), color = mk.sub, fontSize = 14.sp)
+                                Text(Fmt.rupees(amt), color = mk.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Text(t("பணம் வந்த sound / message பார்த்துட்டு கீழ தட்டுங்க", "Check the payment alert, then tap below"), color = mk.sub, fontSize = 13.sp, textAlign = TextAlign.Center)
+                        }
+                    }
+                } else {
+                    MkCard(Modifier.fillMaxWidth(), padding = 18.dp, shape = RoundedCornerShape(28.dp), color = mk.primaryBg, onClick = { nav.go(Screen.Settings) }) {
+                        Text(t("QR காட்ட Settings-ல UPI ID போடுங்க", "Add your UPI ID in Settings to show a QR"), color = mk.primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(t("இப்போதைக்கு UPI-ல வந்ததா மட்டும் குறிக்கலாம்", "For now you can still mark it as paid by UPI"), color = mk.sub, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                MkField(text, { text = it; error = "" }, t("UPI-ல வந்தது (காலி = முழுசா)", "Paid by UPI (empty = full)"), keyboard = KeyboardType.Decimal)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChipBtn(t("முழுசா", "Full"), selected = text.isBlank()) { text = "" }
+                    ChipBtn(t("முழு கடன்", "Full credit"), selected = text == "0") { text = "0" }
+                }
+            } else {
+                MkField(text, { text = it; error = "" }, t("Customer கொடுத்தது (₹)", "Customer gave (₹)"), keyboard = KeyboardType.Decimal)
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChipBtn(t("சரியா", "Exact"), selected = text.isBlank()) { text = "" }
+                    notes.forEach { n -> ChipBtn(Fmt.rupees(n), selected = received == n && text.isNotBlank()) { text = (n / 100).toString() } }
+                    ChipBtn(t("முழு கடன்", "Full credit"), selected = text == "0") { text = "0" }
+                }
             }
             Spacer(Modifier.height(16.dp))
 
@@ -292,6 +325,8 @@ fun SuccessScreen(app: MksApp, s: AppSettings, nav: Nav, data: Screen.Success) {
             }
         }
 
+        com.mks.store.ui.BillActions(app, s, data.billId, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
         val p = party
         if (isCredit && p != null && p.phone.isNotBlank()) {
             PillButton(

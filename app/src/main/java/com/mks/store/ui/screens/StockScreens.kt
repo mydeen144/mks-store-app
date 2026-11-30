@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -479,7 +480,12 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             t("நீக்கவா?", "Remove item?"),
             t("பழைய பில்கள் அப்படியே இருக்கும்", "Old bills stay as they are"),
             t("நீக்கு", "Remove"),
-            onYes = { scope.launch { app.repo.deactivateProduct(id); confirmDelete = false; nav.back() } },
+            onYes = {
+                scope.launch {
+                    app.repo.deactivateProduct(id); confirmDelete = false; nav.back()
+                    com.mks.store.ui.UndoState.show(t("பொருள் நீக்கியாச்சு", "Item deleted")) { app.repo.restoreProduct(id) }
+                }
+            },
             onDismiss = { confirmDelete = false }
         )
     }
@@ -690,6 +696,7 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
 
     Column(Modifier.fillMaxSize()) {
         Header(t("சரக்கு வாங்கினது", "Purchase"), onBack = { nav.back() }) {
+            IconBtn(Icons.Filled.History, t("பழைய சரக்கு", "Past purchases"), { nav.go(Screen.Purchases) })
             IconBtn(Icons.Filled.Mic, t("பேசு", "Speak"), { listen() }, tint = mk.onPrimary, bg = mk.primary)
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -826,10 +833,13 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     }
     val q = Parse.decimal(qty, factor)
     val value = if (p != null && q != null) Pricing.amountFor(p.costPaise, q, p.unitType) else null
+    val month = remember { com.mks.store.domain.Days.month() }
+    val recent by rememberFlow(initial = emptyList<com.mks.store.data.StockMove>()) { app.db.dao().observeHomeUseMoves(month.first, month.second) }
+    val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
 
     Column(Modifier.fillMaxSize()) {
         Header(t("வீட்டுக்கு எடுத்தது", "Taken home"), onBack = { nav.back() }, subtitle = t("லாபத்துல இருந்து கழியும்", "Deducted from profit"))
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton(
                 p?.let { displayName(it, t.ta) } ?: t("பொருள் தேர்வு", "Pick item"),
                 onClick = { pick = true }, color = mk.card, textColor = mk.text, height = 56.dp, modifier = Modifier.fillMaxWidth()
@@ -850,6 +860,29 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav) {
                     Text(value?.let { Fmt.rupees(it) } ?: "—", color = mk.warningText, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            if (recent.isNotEmpty()) {
+                Label(t("இந்த மாதம் எடுத்தது · ", "This month · ") + Fmt.rupees(recent.sumOf { it.valuePaise }))
+                for (m in recent) {
+                    val prod = products.firstOrNull { it.id == m.productId }
+                    MkCard(Modifier.fillMaxWidth(), padding = 12.dp, shape = RoundedCornerShape(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(prod?.let { displayName(it, t.ta) } ?: "—", color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                Label(Fmt.qty(-m.qtyChange, prod?.unitType ?: UnitType.WEIGHT) + " · " + Fmt.dateTime(m.createdAt))
+                            }
+                            Text(Fmt.rupees(m.valuePaise), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(6.dp))
+                            IconBtn(Icons.Filled.Delete, t("நீக்கு", "Delete"), {
+                                scope.launch {
+                                    val gone = app.repo.deleteHomeUse(m.id)
+                                    if (gone != null) com.mks.store.ui.UndoState.show(t("நீக்கியாச்சு", "Deleted")) { app.repo.restoreHomeUse(gone) }
+                                }
+                            }, tint = mk.dangerText, bg = mk.dangerBg, size = 40.dp)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
         PillButton(
             t("சேமி", "Save"), icon = Icons.Filled.Check, height = 60.dp,
@@ -891,4 +924,80 @@ fun HeardText(text: String, inCard: Boolean = false, onClear: () -> Unit) {
     }
     if (inCard) body()
     else MkCard(Modifier.fillMaxWidth(), padding = 12.dp, shape = RoundedCornerShape(18.dp)) { body() }
+}
+
+
+/** Past purchases. A wrong one can be removed: stock and supplier due go back. */
+@Composable
+fun PurchasesScreen(app: MksApp, nav: Nav) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val scope = rememberCoroutineScope()
+    val list by rememberFlow(initial = emptyList<com.mks.store.data.Purchase>()) { app.db.dao().observePurchaseList() }
+    val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    var open by remember { mutableStateOf<com.mks.store.data.Purchase?>(null) }
+    var items by remember { mutableStateOf<List<com.mks.store.data.PurchaseItem>>(emptyList()) }
+    var supplier by remember { mutableStateOf<Party?>(null) }
+    var confirm by remember { mutableStateOf(false) }
+    LaunchedEffect(open) {
+        val o = open ?: return@LaunchedEffect
+        items = app.db.dao().purchaseItems(o.id)
+        supplier = o.partyId?.let { app.db.dao().party(it) }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Header(t("பழைய சரக்கு", "Past purchases"), onBack = { nav.back() })
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (list.isEmpty()) item { EmptyState(t("இன்னும் சரக்கு வாங்கல", "No purchases yet"), " ") }
+            items(list, key = { it.id }) { pu ->
+                MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = { open = pu }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("#${pu.id}", color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Label(Fmt.dateTime(pu.createdAt))
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(Fmt.rupees(pu.totalPaise), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            if (pu.creditPaise > 0) Text(t("பாக்கி ", "Due ") + Fmt.rupees(pu.creditPaise), color = mk.dangerText, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+
+    open?.let { pu ->
+        MkDialog({ open = null }) {
+            DialogTitle(t("சரக்கு #${pu.id}", "Purchase #${pu.id}"))
+            Label(Fmt.dateTime(pu.createdAt) + (supplier?.let { " · " + it.name } ?: ""))
+            Spacer(Modifier.height(8.dp))
+            for (i in items) {
+                val p = products.firstOrNull { it.id == i.productId }
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p?.let { displayName(it, t.ta) } ?: "—", color = mk.text, fontSize = 16.sp)
+                        Label(Fmt.qty(i.qty, p?.unitType ?: UnitType.WEIGHT) + " · " + Fmt.rupees(i.costRatePaise) + Fmt.rateUnit(p?.unitType ?: UnitType.WEIGHT))
+                    }
+                    Text(Fmt.rupees(i.amountPaise), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            PillButton(t("இந்த சரக்கை நீக்கு", "Delete this purchase"), icon = Icons.Filled.Delete, color = mk.dangerBg, textColor = mk.dangerText,
+                modifier = Modifier.fillMaxWidth(), onClick = { confirm = true })
+        }
+    }
+    if (confirm) {
+        ConfirmDialog(
+            t("நீக்கவா?", "Delete?"),
+            t("Stock குறையும், supplier பாக்கி இருந்தா அதுவும் போகும்.", "Stock goes down and any supplier due is removed."),
+            t("நீக்கு", "Delete"),
+            onYes = {
+                val pu = open
+                confirm = false
+                if (pu != null) scope.launch { app.repo.deletePurchase(pu.id); open = null }
+            },
+            onDismiss = { confirm = false }
+        )
+    }
 }

@@ -84,7 +84,10 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val low by rememberFlow(initial = emptyList<Product>()) { dao.observeLowStock() }
     val noPrice by rememberFlow(initial = 0) { dao.observeMissingPriceCount() }
 
-    val creditGiven by rememberFlow(initial = 0L) { dao.observeCreditGiven(start, end) }
+    val upi by rememberFlow(initial = 0L) { dao.observeUpiSales(start, end) }
+    val age = rememberCreditAge(app, PartyType.CUSTOMER)
+    val owing by rememberFlow(initial = emptyList<com.mks.store.data.PartyBalance>()) { dao.observePartyBalances(PartyType.CUSTOMER) }
+    val ageCounts = (1..3).map { b -> owing.count { it.balance > 0 && com.mks.store.domain.Aging.bucket(age[it.party.id] ?: 0) == b } }
     val week = remember { Days.week() }
     val weekTotals by rememberFlow(initial = emptyList<com.mks.store.data.BillTotal>()) { dao.observeBillTotals(week.first, week.second) }
     val wMargin by rememberFlow(initial = 0L) { dao.observeItemMargin(week.first, week.second) }
@@ -92,7 +95,7 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val wHome by rememberFlow(initial = 0L) { dao.observeHomeUse(week.first, week.second) }
 
     val profit = margin + roundOff - homeUse
-    val cashIn = cashSales + collected
+    val cashIn = cashSales - upi + collected
     val weekProfit = wMargin + wRound - wHome
     // sales per day, oldest first, last one is today
     val days = remember(weekTotals) {
@@ -137,8 +140,8 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Mini(t("லாபம்", "Profit"), profit, Modifier.weight(1f))
-                Mini(t("கையில் வந்தது", "Cash in"), cashIn, Modifier.weight(1f))
-                Mini(t("கடன் போனது", "On credit"), creditGiven, Modifier.weight(1f))
+                Mini(t("ரொக்கம்", "Cash"), cashIn, Modifier.weight(1f))
+                Mini("UPI", upi, Modifier.weight(1f))
             }
         }
 
@@ -184,6 +187,15 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
                     Text(t("கொடுக்க வேண்டியது", "To pay"), color = mk.sub, fontSize = 13.sp)
                     MoneyCounter(payable, TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold), mk.dangerText)
                     Text(t("$payCount supplier", "$payCount suppliers"), color = mk.sub, fontSize = 12.sp)
+                }
+            }
+            if (ageCounts.any { it > 0 }) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(t("பழைய கடன்:", "Old dues:"), color = mk.sub, fontSize = 12.sp)
+                    if (ageCounts[0] > 0) AgeChip(7, t("7+ நாள் · ${ageCounts[0]}", "7+ days · ${ageCounts[0]}"))
+                    if (ageCounts[1] > 0) AgeChip(15, t("15+ · ${ageCounts[1]}", "15+ · ${ageCounts[1]}"))
+                    if (ageCounts[2] > 0) AgeChip(30, t("30+ · ${ageCounts[2]}", "30+ · ${ageCounts[2]}"))
                 }
             }
         }

@@ -38,6 +38,7 @@ import com.mks.store.ui.screens.LockScreen
 import com.mks.store.ui.screens.PaymentScreen
 import com.mks.store.ui.screens.ProductEditScreen
 import com.mks.store.ui.screens.PurchaseScreen
+import com.mks.store.ui.screens.PurchasesScreen
 import com.mks.store.ui.screens.ReportsScreen
 import com.mks.store.ui.screens.SettingsScreen
 import com.mks.store.ui.screens.StockScreen
@@ -58,6 +59,7 @@ sealed interface Screen {
     data class Ledger(val partyId: Long) : Screen
     data object Reports : Screen
     data object Bills : Screen
+    data object Purchases : Screen
     data object Settings : Screen
 }
 
@@ -130,6 +132,7 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit) {
                     var splash by remember { mutableStateOf(true) }
                     Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
                         if (locked) LockScreen(app, onUnlock) else MainNav(app, settings)
+                        if (!locked) UndoBar()
                         if (splash) SplashOverlay { splash = false }
                     }
                 }
@@ -173,10 +176,11 @@ private fun MainNav(app: MksApp, s: AppSettings) {
             is Screen.TodayPrice -> TodayPriceScreen(app, s, nav, screen.missingOnly)
             Screen.Purchase -> PurchaseScreen(app, s, nav)
             Screen.HomeUse -> HomeUseScreen(app, s, nav)
-            Screen.Credit -> CreditScreen(app, nav)
+            Screen.Credit -> CreditScreen(app, s, nav)
             is Screen.Ledger -> LedgerScreen(app, s, nav, screen.partyId)
             Screen.Reports -> ReportsScreen(app, nav)
-            Screen.Bills -> BillsScreen(app, nav)
+            Screen.Bills -> BillsScreen(app, s, nav, billing)
+            Screen.Purchases -> PurchasesScreen(app, nav)
             Screen.Settings -> SettingsScreen(app, s, nav)
         }
     }

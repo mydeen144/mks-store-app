@@ -402,4 +402,27 @@ class LogicTest {
         assertEquals(12000L, d[0].sellPerUnit)
         assertEquals(3500L, d[1].costPerUnit)
     }
+
+    @Test fun creditAgeOldestFirst() {
+        val day = 86_400_000L
+        val t0 = 1_700_000_000_000L
+        // 100 on day 0, 50 on day 10, paid 100 on day 12 -> the day-10 due is left
+        val m = listOf(com.mks.store.domain.Aging.Move(t0, 10000), com.mks.store.domain.Aging.Move(t0 + 10 * day, 5000), com.mks.store.domain.Aging.Move(t0 + 12 * day, -10000))
+        assertEquals(t0 + 10 * day, com.mks.store.domain.Aging.oldestUnpaidAt(m))
+        // paid part of the first one -> the first one is still the oldest
+        assertEquals(t0, com.mks.store.domain.Aging.oldestUnpaidAt(listOf(com.mks.store.domain.Aging.Move(t0, 10000), com.mks.store.domain.Aging.Move(t0 + day, -4000))))
+        // all paid
+        assertNull(com.mks.store.domain.Aging.oldestUnpaidAt(listOf(com.mks.store.domain.Aging.Move(t0, 10000), com.mks.store.domain.Aging.Move(t0 + day, -10000))))
+        // advance used up by a later due
+        assertNull(com.mks.store.domain.Aging.oldestUnpaidAt(listOf(com.mks.store.domain.Aging.Move(t0, -5000), com.mks.store.domain.Aging.Move(t0 + day, 5000))))
+        assertEquals(t0 + 2 * day, com.mks.store.domain.Aging.oldestUnpaidAt(listOf(com.mks.store.domain.Aging.Move(t0, -5000), com.mks.store.domain.Aging.Move(t0 + day, 5000), com.mks.store.domain.Aging.Move(t0 + 2 * day, 3000))))
+        assertEquals(0, com.mks.store.domain.Aging.bucket(6)); assertEquals(1, com.mks.store.domain.Aging.bucket(7)); assertEquals(2, com.mks.store.domain.Aging.bucket(15)); assertEquals(3, com.mks.store.domain.Aging.bucket(30))
+    }
+
+    @Test fun upiLink() {
+        val u = com.mks.store.domain.Upi.link("akka@okaxis", "MKS Store", 12350, "Bill 5")
+        assertEquals("upi://pay?pa=akka%40okaxis&pn=MKS%20Store&am=123.50&cu=INR&tn=Bill%205", u)
+        assertEquals(true, com.mks.store.domain.Upi.valid("9876543210@ybl"))
+        assertEquals(false, com.mks.store.domain.Upi.valid("akka"))
+    }
 }

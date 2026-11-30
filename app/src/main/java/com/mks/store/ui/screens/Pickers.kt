@@ -49,6 +49,7 @@ import com.mks.store.domain.Parse
 import com.mks.store.domain.Pricing
 import com.mks.store.domain.VoiceParser
 import com.mks.store.ui.Avatar
+import com.mks.store.ui.ChipBtn
 import com.mks.store.ui.DialogTitle
 import com.mks.store.ui.Label
 import com.mks.store.ui.LocalMk
@@ -128,12 +129,15 @@ fun PartyPickerDialog(app: MksApp, type: String, onPick: (Party) -> Unit, onDism
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     val isCustomer = type == PartyType.CUSTOMER
+    val pickContact = com.mks.store.ui.rememberContactPicker { n, ph -> name = n; phone = ph; adding = true }
     val list = if (q.isBlank()) parties else parties.filter {
         it.name.contains(q, ignoreCase = true) || it.phone.contains(q)
     }
     MkDialog(onDismiss) {
         DialogTitle(if (isCustomer) t("Customer தேர்வு", "Pick customer") else t("Supplier தேர்வு", "Pick supplier"))
         if (adding) {
+            ChipBtn(t("📇 Contacts-ல இருந்து எடு", "📇 Pick from contacts")) { pickContact() }
+            Spacer(Modifier.height(8.dp))
             MkField(name, { name = it }, t("பெயர்", "Name"))
             Spacer(Modifier.height(8.dp))
             MkField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(13) }, t("Phone (WhatsApp)", "Phone (WhatsApp)"), keyboard = KeyboardType.Phone)
@@ -167,7 +171,10 @@ fun PartyPickerDialog(app: MksApp, type: String, onPick: (Party) -> Unit, onDism
                 }
             }
             Spacer(Modifier.height(12.dp))
-            PillButton(t("புதுசா சேர்", "Add new"), onClick = { adding = true; name = q }, icon = Icons.Filled.PersonAdd, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(t("புதுசா சேர்", "Add new"), onClick = { adding = true; name = q }, icon = Icons.Filled.PersonAdd, modifier = Modifier.weight(1f), fontSize = 15)
+                PillButton(t("📇 Contacts", "📇 Contacts"), onClick = { pickContact() }, color = mk.primaryBg, textColor = mk.primary, modifier = Modifier.weight(1f), fontSize = 15)
+            }
         }
     }
 }

@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.mks.store.ui.AppSettings
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -92,6 +95,9 @@ fun ReportsScreen(app: MksApp, nav: Nav) {
     val paidSuppliers by rememberFlow(start, end, initial = 0L) { dao.observePayments(PartyType.SUPPLIER, start, end) }
     val purchases by rememberFlow(start, end, initial = 0L) { dao.observePurchases(start, end) }
     val cashSales by rememberFlow(start, end, initial = 0L) { dao.observeCashSales(start, end) }
+    val upi by rememberFlow(start, end, initial = 0L) { dao.observeUpiSales(start, end) }
+    val stats by rememberFlow(start, end, initial = emptyList<com.mks.store.data.ItemStat>()) { dao.observeItemStats(start, end) }
+    val periodTotals by rememberFlow(start, end, initial = emptyList<BillTotal>()) { dao.observeBillTotals(start, end) }
 
     val week = remember { Days.week() }
     val weekTotals by rememberFlow(initial = emptyList<BillTotal>()) { dao.observeBillTotals(week.first, week.second) }
@@ -108,7 +114,7 @@ fun ReportsScreen(app: MksApp, nav: Nav) {
                 MoneyCounter(profit, TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Bold), if (profit >= 0) mk.successText else mk.dangerText)
                 Label(t("விற்பனை ", "Sales ") + Fmt.rupees(sales) + " · " + t("$count பில்", "$count bills"))
                 Spacer(Modifier.height(14.dp))
-                WeekBars(weekTotals, week.first)
+                if (period == 2) MonthBars(periodTotals, start) else WeekBars(weekTotals, week.first)
             }
             Spacer(Modifier.height(12.dp))
             MkCard(Modifier.fillMaxWidth(), padding = 18.dp, shape = RoundedCornerShape(28.dp)) {
@@ -121,13 +127,37 @@ fun ReportsScreen(app: MksApp, nav: Nav) {
             }
             Spacer(Modifier.height(12.dp))
             MkCard(Modifier.fillMaxWidth(), padding = 18.dp, shape = RoundedCornerShape(28.dp)) {
-                ReportRow(t("கையில் வந்த பணம் (பில்)", "Cash from bills"), Fmt.rupees(cashSales))
+                ReportRow(t("ரொக்கம் (பில்)", "Cash from bills"), Fmt.rupees(cashSales - upi))
+                ReportRow(t("UPI / GPay (பில்)", "UPI / GPay (bills)"), Fmt.rupees(upi))
                 ReportRow(t("கடன் வசூல்", "Credit collected"), Fmt.rupees(collected), color = mk.successText)
                 ReportRow(t("கடன் கொடுத்தது", "Credit given"), Fmt.rupees(creditGiven), color = mk.warningText)
                 ReportRow(t("சரக்கு வாங்கினது", "Purchases"), Fmt.rupees(purchases))
                 ReportRow(t("Supplier-க்கு கொடுத்தது", "Paid to suppliers"), Fmt.rupees(paidSuppliers))
             }
             Spacer(Modifier.height(12.dp))
+            if (stats.isNotEmpty()) {
+                val top = stats.sortedByDescending { it.sales }.take(10)
+                val topMax = (top.firstOrNull()?.sales ?: 1L).coerceAtLeast(1L)
+                MkCard(Modifier.fillMaxWidth(), padding = 18.dp, shape = RoundedCornerShape(28.dp)) {
+                    Text(t("அதிகம் விக்கிறது", "Best sellers"), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    top.forEachIndexed { i, st -> StatRow(i + 1, st.name, Fmt.qty(st.qty, st.unitType), Fmt.rupees(st.sales), st.sales.toFloat() / topMax, mk.primary) }
+                }
+                Spacer(Modifier.height(12.dp))
+                val prof = stats.filter { it.margin > 0 }.sortedByDescending { it.margin }.take(10)
+                if (prof.isNotEmpty()) {
+                    val pMax = prof.first().margin.coerceAtLeast(1L)
+                    MkCard(Modifier.fillMaxWidth(), padding = 18.dp, shape = RoundedCornerShape(28.dp)) {
+                        Text(t("அதிக லாபம் தர்றது", "Most profit"), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        prof.forEachIndexed { i, st ->
+                            val pct = if (st.sales > 0) (st.margin * 100 / st.sales) else 0
+                            StatRow(i + 1, st.name, t("விற்பனை ", "sales ") + Fmt.rupees(st.sales) + " · $pct%", Fmt.rupees(st.margin), st.margin.toFloat() / pMax, mk.successText)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             PillButton(t("பில்கள் பார்", "View bills"), onClick = { nav.go(Screen.Bills) }, icon = Icons.Filled.Receipt, color = mk.card, textColor = mk.text, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(12.dp))
         }
@@ -180,7 +210,7 @@ private fun WeekBars(totals: List<BillTotal>, weekStart: Long) {
 }
 
 @Composable
-fun BillsScreen(app: MksApp, nav: Nav) {
+fun BillsScreen(app: MksApp, s: AppSettings, nav: Nav, billing: com.mks.store.ui.BillingState) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val scope = rememberCoroutineScope()
@@ -220,22 +250,32 @@ fun BillsScreen(app: MksApp, nav: Nav) {
     }
 
     open?.let { b ->
-        BillDetailDialog(app, b, onDismiss = { open = null }, onCancel = {
+        BillDetailDialog(app, s, b, onDismiss = { open = null }, onCancel = {
             scope.launch {
                 app.repo.cancelBill(b.id)
                 open = null
+            }
+        }, onEdit = {
+            scope.launch {
+                val (lines, partyId) = app.repo.reopenBill(b.id)
+                open = null
+                billing.clear()
+                billing.lines.addAll(lines)
+                billing.party = partyId?.let { app.db.dao().party(it) }
+                nav.go(Screen.Billing())
             }
         })
     }
 }
 
 @Composable
-private fun BillDetailDialog(app: MksApp, b: Bill, onDismiss: () -> Unit, onCancel: () -> Unit) {
+private fun BillDetailDialog(app: MksApp, s: AppSettings, b: Bill, onDismiss: () -> Unit, onCancel: () -> Unit, onEdit: () -> Unit) {
     val mk = LocalMk.current
     val t = LocalTx.current
     var items by remember { mutableStateOf<List<BillItem>>(emptyList()) }
     var party by remember { mutableStateOf<Party?>(null) }
     var confirm by remember { mutableStateOf(false) }
+    var confirmEdit by remember { mutableStateOf(false) }
     LaunchedEffect(b.id) {
         items = app.db.dao().billItems(b.id)
         party = b.partyId?.let { app.db.dao().party(it) }
@@ -261,9 +301,24 @@ private fun BillDetailDialog(app: MksApp, b: Bill, onDismiss: () -> Unit, onCanc
         if (b.changePaise > 0) ReportRow(t("திருப்பி கொடுத்தது", "Change"), Fmt.rupees(b.changePaise))
         if (b.creditPaise > 0) ReportRow(t("கடன்", "Credit"), Fmt.rupees(b.creditPaise), color = mk.warningText)
         Spacer(Modifier.height(12.dp))
+        if (b.upiPaise > 0) ReportRow("UPI", Fmt.rupees(b.upiPaise))
         if (b.status != BillStatus.CANCELLED) {
-            PillButton(t("இந்த பில்லை cancel பண்ணு", "Cancel this bill"), onClick = { confirm = true }, color = mk.dangerBg, textColor = mk.dangerText, modifier = Modifier.fillMaxWidth())
+            com.mks.store.ui.BillActions(app, s, b.id, Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(t("மாற்று", "Edit"), onClick = { confirmEdit = true }, icon = Icons.Filled.Edit, color = mk.primaryBg, textColor = mk.primary, modifier = Modifier.weight(1f), height = 52.dp, fontSize = 15)
+                PillButton(t("Cancel", "Cancel"), onClick = { confirm = true }, color = mk.dangerBg, textColor = mk.dangerText, modifier = Modifier.weight(1f), height = 52.dp, fontSize = 15)
+            }
         }
+    }
+    if (confirmEdit) {
+        ConfirmDialog(
+            t("பில்லை மாற்றவா?", "Edit this bill?"),
+            t("இந்த பில் cancel ஆகி, அதே பொருட்களோட புது பில் திறக்கும். மாத்திட்டு மறுபடி சேமிங்க.", "This bill is cancelled and a new bill opens with the same items. Change it and save again."),
+            t("மாற்று", "Edit"),
+            onYes = { confirmEdit = false; onEdit() },
+            onDismiss = { confirmEdit = false }
+        )
     }
     if (confirm) {
         ConfirmDialog(
@@ -273,5 +328,54 @@ private fun BillDetailDialog(app: MksApp, b: Bill, onDismiss: () -> Unit, onCanc
             onYes = { confirm = false; onCancel() },
             onDismiss = { confirm = false }
         )
+    }
+}
+
+
+@Composable
+private fun StatRow(rank: Int, name: String, sub: String, value: String, frac: Float, color: Color) {
+    val mk = LocalMk.current
+    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("$rank", color = mk.sub, fontSize = 13.sp, modifier = Modifier.width(22.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, color = mk.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(sub, color = mk.sub, fontSize = 12.sp, maxLines = 1)
+            }
+            Text(value, color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.padding(start = 22.dp, top = 4.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(mk.card2)) {
+            Box(Modifier.fillMaxWidth(frac.coerceIn(0.02f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(color))
+        }
+    }
+}
+
+/** One thin bar per day of the month so far. */
+@Composable
+private fun MonthBars(totals: List<BillTotal>, monthStart: Long) {
+    val mk = LocalMk.current
+    val todayStart = Days.startOfDay(System.currentTimeMillis())
+    val days = generateSequence(monthStart) { Days.addDays(it, 1) }.takeWhile { it <= todayStart }.toList()
+    val sums = days.map { d ->
+        val e = Days.addDays(d, 1)
+        totals.filter { it.createdAt >= d && it.createdAt < e }.sumOf { it.totalPaise }
+    }
+    val max = (sums.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Row(Modifier.fillMaxWidth().height(130.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+        days.forEachIndexed { i, d ->
+            val today = d == todayStart
+            Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                    Box(
+                        Modifier.fillMaxWidth().fillMaxHeight((sums[i].toFloat() / max).coerceIn(0.02f, 1f))
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                            .background(if (today) mk.primary else mk.card2)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                val dayNo = i + 1
+                Text(if (dayNo == 1 || dayNo % 5 == 0 || today) "$dayNo" else "", color = if (today) mk.primary else mk.sub, fontSize = 10.sp, maxLines = 1)
+            }
+        }
     }
 }

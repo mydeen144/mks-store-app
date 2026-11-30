@@ -19,6 +19,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as MksApp
+        // PIN is optional: no PIN set = the app opens straight away
+        locked = app.secure.hasPin()
         setContent {
             AppRoot(app = app, locked = locked, onUnlock = { locked = false })
         }
@@ -32,6 +34,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         // Lock again if the app was in the background for more than 2 minutes.
-        if (stoppedAt > 0 && SystemClock.elapsedRealtime() - stoppedAt > 120_000) locked = true
+        val app = application as MksApp
+        if (app.secure.hasPin() && stoppedAt > 0 && SystemClock.elapsedRealtime() - stoppedAt > 120_000) locked = true
     }
 }

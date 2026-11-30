@@ -105,6 +105,9 @@ object Fmt {
         return BigDecimal.valueOf(paise).movePointLeft(2).stripTrailingZeros().toPlainString()
     }
 
+    /** 13250 -> "132.50" (for UPI links) */
+    fun plainRupees(paise: Long): String = (paise / 100).toString() + "." + (paise % 100).toString().padStart(2, '0')
+
     fun time(ms: Long): String = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(Date(ms))
     fun date(ms: Long): String = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(ms))
     fun dateTime(ms: Long): String = SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH).format(Date(ms))

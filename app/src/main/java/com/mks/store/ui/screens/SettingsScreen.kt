@@ -68,6 +68,12 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val scope = rememberCoroutineScope()
 
     var shopName by remember { mutableStateOf(s.shopName) }
+    var shopPhone by remember { mutableStateOf(s.raw["shop_phone"].orEmpty()) }
+    var shopAddress by remember { mutableStateOf(s.raw["shop_address"].orEmpty()) }
+    var upiId by remember { mutableStateOf(s.raw["upi_id"].orEmpty()) }
+    var hasPin by remember { mutableStateOf(app.secure.hasPin()) }
+    var setPinDialog by remember { mutableStateOf(false) }
+    var removePinDialog by remember { mutableStateOf(false) }
     var bio by remember { mutableStateOf(app.secure.bioEnabled) }
     val bioAvailable = remember { Bio.available(ctx) }
     var pinDialog by remember { mutableStateOf(false) }
@@ -137,15 +143,43 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 Segmented(listOf("1 g", "5 g", "10 g"), opts.indexOf(s.gramStep).coerceAtLeast(0), { i -> scope.launch { app.putSetting("gram_step", opts[i].toString()) } })
             }
 
+            Section(t("கடை விவரம் (பில்லில் வரும்)", "Shop details (shown on bills)")) {
+                MkField(shopPhone, { shopPhone = it.filter { c -> c.isDigit() || c == ' ' || c == '+' }.take(16) }, t("கடை phone", "Shop phone"), keyboard = KeyboardType.Phone)
+                Spacer(Modifier.height(8.dp))
+                MkField(shopAddress, { shopAddress = it.take(80) }, t("முகவரி (விருப்பம்)", "Address (optional)"))
+                Spacer(Modifier.height(8.dp))
+                MkField(upiId, { upiId = it.trim().take(60) }, t("UPI ID (உதா: 98xxxxxx@okaxis)", "UPI ID (e.g. 98xxxxxx@okaxis)"))
+                Label(t("GPay-ல உங்க பெயரை தொட்டா UPI ID தெரியும். இது இருந்தா பில்லுக்கு QR வரும்.", "In GPay tap your photo to see your UPI ID. With it, bills get a pay QR."))
+                if (upiId.isNotBlank() && !com.mks.store.domain.Upi.valid(upiId)) Text(t("UPI ID சரியா இல்ல", "UPI ID doesn't look right"), color = mk.dangerText, fontSize = 14.sp)
+                Spacer(Modifier.height(8.dp))
+                val changed = shopPhone != s.raw["shop_phone"].orEmpty() || shopAddress != s.raw["shop_address"].orEmpty() || upiId != s.raw["upi_id"].orEmpty()
+                PillButton(t("சேமி", "Save"), onClick = {
+                    scope.launch {
+                        app.putSetting("shop_phone", shopPhone.trim()); app.putSetting("shop_address", shopAddress.trim()); app.putSetting("upi_id", upiId.trim())
+                        toast(t("சேமிச்சாச்சு", "Saved"))
+                    }
+                }, enabled = changed && (upiId.isBlank() || com.mks.store.domain.Upi.valid(upiId)), height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+            }
+
             Section(t("பாதுகாப்பு", "Security")) {
-                if (bioAvailable) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(t("Fingerprint-ல திற", "Unlock with fingerprint"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                        Switch(checked = bio, onCheckedChange = { bio = it; app.secure.bioEnabled = it })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t("PIN பூட்டு", "PIN lock"), color = mk.text, fontSize = 16.sp)
+                        Label(if (hasPin) t("App திறக்க PIN கேக்கும்", "PIN asked when the app opens") else t("Off · App நேரா திறக்கும்", "Off · app opens directly"))
+                    }
+                    Switch(checked = hasPin, onCheckedChange = { on -> if (on) setPinDialog = true else removePinDialog = true })
+                }
+                if (hasPin) {
+                    if (bioAvailable) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(t("Fingerprint-ல திற", "Unlock with fingerprint"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            Switch(checked = bio, onCheckedChange = { bio = it; app.secure.bioEnabled = it })
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
+                    PillButton(t("PIN மாற்று", "Change PIN"), onClick = { pinDialog = true }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
                 }
-                PillButton(t("PIN மாற்று", "Change PIN"), onClick = { pinDialog = true }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
             }
 
             Section(t("Backup (Google Drive)", "Backup (Google Drive)")) {
@@ -219,6 +253,12 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
         }
     }
 
+    if (setPinDialog) {
+        SetPinDialog(app, onDone = { setPinDialog = false; hasPin = true; toast(t("PIN வச்சாச்சு", "PIN set")) }, onDismiss = { setPinDialog = false })
+    }
+    if (removePinDialog) {
+        RemovePinDialog(app, onDone = { removePinDialog = false; hasPin = false; bio = false; toast(t("PIN எடுத்தாச்சு", "PIN removed")) }, onDismiss = { removePinDialog = false })
+    }
     if (pinDialog) {
         ChangePinDialog(app, onDone = { pinDialog = false; toast(t("PIN மாத்தியாச்சு", "PIN changed")) }, onDismiss = { pinDialog = false })
     }
@@ -253,6 +293,56 @@ private fun Section(title: String, content: @Composable androidx.compose.foundat
     MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
         Text(title, color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 10.dp))
         content()
+    }
+}
+
+@Composable
+private fun SetPinDialog(app: MksApp, onDone: () -> Unit, onDismiss: () -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val scope = rememberCoroutineScope()
+    var new1 by remember { mutableStateOf("") }
+    var new2 by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    MkDialog(onDismiss) {
+        DialogTitle(t("PIN வை", "Set PIN"))
+        MkField(new1, { new1 = it.filter(Char::isDigit).take(4) }, t("புது PIN (4 இலக்கம்)", "New PIN (4 digits)"), keyboard = KeyboardType.NumberPassword)
+        Spacer(Modifier.height(8.dp))
+        MkField(new2, { new2 = it.filter(Char::isDigit).take(4) }, t("புது PIN மறுபடி", "New PIN again"), keyboard = KeyboardType.NumberPassword)
+        if (error.isNotEmpty()) Text(error, color = mk.dangerText, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(14.dp))
+        PillButton(t("வை", "Set"), enabled = new1.length == 4 && new2.length == 4, modifier = Modifier.fillMaxWidth(), onClick = {
+            if (new1 != new2) { error = t("PIN பொருந்தல", "PINs don't match"); return@PillButton }
+            scope.launch {
+                withContext(Dispatchers.Default) { app.secure.setPin(new1) }
+                onDone()
+            }
+        })
+    }
+}
+
+@Composable
+private fun RemovePinDialog(app: MksApp, onDone: () -> Unit, onDismiss: () -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val scope = rememberCoroutineScope()
+    var old by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    MkDialog(onDismiss) {
+        DialogTitle(t("PIN எடுக்கவா?", "Remove PIN?"))
+        Label(t("இப்போ இருக்கிற PIN போடுங்க", "Enter the current PIN"))
+        Spacer(Modifier.height(8.dp))
+        MkField(old, { old = it.filter(Char::isDigit).take(4) }, "PIN", keyboard = KeyboardType.NumberPassword)
+        if (error.isNotEmpty()) Text(error, color = mk.dangerText, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(14.dp))
+        PillButton(t("PIN எடு", "Remove PIN"), enabled = old.length == 4, color = mk.dangerBg, textColor = mk.dangerText, modifier = Modifier.fillMaxWidth(), onClick = {
+            scope.launch {
+                val ok = withContext(Dispatchers.Default) { app.secure.checkPin(old) }
+                if (!ok) { error = t("PIN தவறு", "Wrong PIN"); return@launch }
+                app.secure.clearPin()
+                onDone()
+            }
+        })
     }
 }
 

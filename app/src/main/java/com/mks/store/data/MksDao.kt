@@ -168,6 +168,65 @@ interface MksDao {
     @Query("SELECT COALESCE(SUM(totalPaise), 0) FROM purchases WHERE createdAt >= :s AND createdAt < :e")
     fun observePurchases(s: Long, e: Long): Flow<Long>
 
+    @Query("SELECT COALESCE(SUM(upiPaise), 0) FROM bills WHERE status != 'CANCELLED' AND createdAt >= :s AND createdAt < :e")
+    fun observeUpiSales(s: Long, e: Long): Flow<Long>
+
+    @Query(
+        "SELECT i.productId AS productId, MAX(i.productName) AS name, MAX(i.unitType) AS unitType, SUM(i.qty) AS qty, " +
+            "SUM(i.amountPaise) AS sales, SUM(i.amountPaise - i.costPaise) AS margin FROM bill_items i JOIN bills b ON b.id = i.billId " +
+            "WHERE b.status != 'CANCELLED' AND b.createdAt >= :s AND b.createdAt < :e GROUP BY i.productId"
+    )
+    fun observeItemStats(s: Long, e: Long): Flow<List<ItemStat>>
+
+    // ---------- Edit / delete ----------
+    @Query("SELECT l.* FROM ledger l JOIN parties p ON p.id = l.partyId WHERE p.type = :type ORDER BY l.createdAt, l.id")
+    fun observeLedgerOfType(type: String): Flow<List<LedgerEntry>>
+
+    @Query("SELECT * FROM ledger WHERE id = :id")
+    suspend fun ledgerEntry(id: Long): LedgerEntry?
+
+    @Query("DELETE FROM ledger WHERE id = :id")
+    suspend fun deleteLedger(id: Long)
+
+    @Query("DELETE FROM ledger WHERE partyId = :id")
+    suspend fun deleteLedgerOf(id: Long)
+
+    @Query("DELETE FROM parties WHERE id = :id")
+    suspend fun deleteParty(id: Long)
+
+    @Query("SELECT * FROM purchases ORDER BY createdAt DESC, id DESC LIMIT 200")
+    fun observePurchaseList(): Flow<List<Purchase>>
+
+    @Query("SELECT * FROM purchases WHERE id = :id")
+    suspend fun purchase(id: Long): Purchase?
+
+    @Query("SELECT * FROM purchase_items WHERE purchaseId = :id ORDER BY id")
+    suspend fun purchaseItems(id: Long): List<PurchaseItem>
+
+    @Query("DELETE FROM purchase_items WHERE purchaseId = :id")
+    suspend fun deletePurchaseItems(id: Long)
+
+    @Query("DELETE FROM purchases WHERE id = :id")
+    suspend fun deletePurchase(id: Long)
+
+    @Query("DELETE FROM ledger WHERE purchaseId = :id")
+    suspend fun deleteLedgerOfPurchase(id: Long)
+
+    @Query("DELETE FROM stock_moves WHERE refId = :id AND type = 'PURCHASE'")
+    suspend fun deletePurchaseMoves(id: Long)
+
+    @Query("SELECT * FROM stock_moves WHERE type = 'HOME_USE' AND createdAt >= :s AND createdAt < :e ORDER BY createdAt DESC, id DESC")
+    fun observeHomeUseMoves(s: Long, e: Long): Flow<List<StockMove>>
+
+    @Query("SELECT * FROM stock_moves WHERE id = :id")
+    suspend fun move(id: Long): StockMove?
+
+    @Query("DELETE FROM stock_moves WHERE id = :id")
+    suspend fun deleteMove(id: Long)
+
+    @Insert
+    suspend fun insertMoveRow(m: StockMove): Long
+
     // ---------- Settings ----------
     @Query("SELECT * FROM settings")
     fun observeSettings(): Flow<List<Setting>>

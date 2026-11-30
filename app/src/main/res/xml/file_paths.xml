@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Bill pictures made for WhatsApp / print. Temporary, in the app's cache. -->
+    <cache-path name="bills" path="bills/" />
+</paths>

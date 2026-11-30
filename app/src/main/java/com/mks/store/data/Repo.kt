@@ -122,7 +122,7 @@ class Repo(private val db: AppDatabase) {
      * Saves bill + items + stock movements + credit entry in ONE transaction.
      * If anything fails nothing is saved.
      */
-    suspend fun saveBill(lines: List<CartLine>, partyId: Long?, roundStep: Long, receivedPaise: Long): BillResult {
+    suspend fun saveBill(lines: List<CartLine>, partyId: Long?, roundStep: Long, receivedPaise: Long, upi: Boolean = false): BillResult {
         require(lines.isNotEmpty()) { "Empty bill" }
         require(receivedPaise >= 0) { "Bad amount" }
         val subtotal = lines.sumOf { it.amount }
@@ -141,7 +141,8 @@ class Repo(private val db: AppDatabase) {
             val billId = dao.insertBill(
                 Bill(
                     partyId = partyId, subtotalPaise = subtotal, roundOffPaise = roundOff, totalPaise = total,
-                    receivedPaise = receivedPaise, changePaise = change, creditPaise = credit, status = status, createdAt = t
+                    receivedPaise = receivedPaise, changePaise = change, creditPaise = credit, status = status, createdAt = t,
+                    upiPaise = if (upi) minOf(receivedPaise, total) else 0L
                 )
             )
             dao.insertBillItems(lines.map {
@@ -238,6 +239,80 @@ class Repo(private val db: AppDatabase) {
     suspend fun addCredit(partyId: Long, amount: Long, note: String) {
         require(amount > 0)
         dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.OPENING, amountPaise = amount, note = note, createdAt = now()))
+    }
+
+    // ---------------- Edit / delete ----------------
+
+    suspend fun restoreProduct(id: Long) = db.withTransaction {
+        val p = dao.product(id) ?: return@withTransaction
+        dao.updateProduct(p.copy(isActive = true, updatedAt = now()))
+    }
+
+    /** Payments and manually added dues can be deleted. Bill / purchase entries change with their bill. */
+    suspend fun deleteLedgerEntry(id: Long): LedgerEntry? = db.withTransaction {
+        val e = dao.ledgerEntry(id) ?: return@withTransaction null
+        if (e.billId != null || e.purchaseId != null) return@withTransaction null
+        dao.deleteLedger(id)
+        e
+    }
+
+    suspend fun restoreLedgerEntry(e: LedgerEntry) = dao.insertLedger(e)
+
+    /** Changes the amount / note of a payment or a manual due. */
+    suspend fun editLedgerEntry(id: Long, amount: Long, note: String) = db.withTransaction {
+        require(amount > 0)
+        val e = dao.ledgerEntry(id) ?: return@withTransaction
+        if (e.billId != null || e.purchaseId != null) return@withTransaction
+        dao.deleteLedger(id)
+        dao.insertLedger(e.copy(amountPaise = if (e.amountPaise < 0) -amount else amount, note = note))
+    }
+
+    /** A person can be removed only when nothing is pending. Their history goes with them. */
+    suspend fun deleteParty(id: Long): Boolean = db.withTransaction {
+        if (dao.balance(id) != 0L) return@withTransaction false
+        dao.deleteLedgerOf(id)
+        dao.deleteParty(id)
+        true
+    }
+
+    /** Undo a purchase completely: stock comes back down and any supplier due is removed. */
+    suspend fun deletePurchase(id: Long) = db.withTransaction {
+        val p = dao.purchase(id) ?: return@withTransaction
+        val t = now()
+        for (i in dao.purchaseItems(id)) dao.addStock(i.productId, -i.qty, t)
+        dao.deletePurchaseMoves(id)
+        dao.deleteLedgerOfPurchase(id)
+        dao.deletePurchaseItems(id)
+        dao.deletePurchase(p.id)
+    }
+
+    /** Removes a "taken home" entry; the stock goes back. Returns it for undo. */
+    suspend fun deleteHomeUse(moveId: Long): StockMove? = db.withTransaction {
+        val m = dao.move(moveId) ?: return@withTransaction null
+        if (m.type != MoveType.HOME_USE) return@withTransaction null
+        dao.deleteMove(moveId)
+        dao.addStock(m.productId, -m.qtyChange, now())
+        m
+    }
+
+    suspend fun restoreHomeUse(m: StockMove) = db.withTransaction {
+        dao.insertMoveRow(m)
+        dao.addStock(m.productId, m.qtyChange, now())
+    }
+
+    /**
+     * Edit a bill: it is cancelled (stock and credit go back) and its lines come back
+     * so the bill can be made again with changes.
+     */
+    suspend fun reopenBill(billId: Long): Pair<List<CartLine>, Long?> {
+        val b = dao.bill(billId) ?: return emptyList<CartLine>() to null
+        val items = dao.billItems(billId)
+        cancelBill(billId)
+        val lines = items.mapNotNull { i ->
+            val p = dao.product(i.productId) ?: return@mapNotNull null
+            CartLine(p, i.qty, i.entryMode, i.sellRatePaise, i.costRatePaise, i.amountPaise, i.costPaise)
+        }
+        return lines to b.partyId
     }
 
     // ---------------- Settings ----------------

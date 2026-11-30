@@ -56,6 +56,11 @@ class Secure(context: Context) {
             .apply()
     }
 
+    /** Turns the PIN lock off. Fingerprint needs a PIN, so it goes off too. */
+    fun clearPin() {
+        prefs.edit().remove("pin_hash").remove("pin_salt").putInt("fails", 0).putBoolean("bio", false).apply()
+    }
+
     /** Slow on purpose; call from a background thread. */
     fun checkPin(pin: String): Boolean {
         val salt = prefs.getString("pin_salt", null) ?: return false

@@ -1,6 +1,14 @@
 package com.mks.store.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.filled.Delete
+import com.mks.store.domain.Aging
+import com.mks.store.ui.ChipBtn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -64,19 +72,62 @@ import com.mks.store.ui.rememberFlow
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.TextStyle
 
+/** partyId -> days since the oldest unpaid money (only for people who still owe). */
 @Composable
-fun CreditScreen(app: MksApp, nav: Nav) {
+fun rememberCreditAge(app: MksApp, type: String): Map<Long, Int> {
+    val all by rememberFlow(type, initial = emptyList<LedgerEntry>()) { app.db.dao().observeLedgerOfType(type) }
+    return remember(all) {
+        val now = System.currentTimeMillis()
+        all.groupBy { it.partyId }.mapNotNull { (id, list) ->
+            val since = Aging.oldestUnpaidAt(list.map { Aging.Move(it.createdAt, it.amountPaise) }) ?: return@mapNotNull null
+            id to Aging.days(since, now)
+        }.toMap()
+    }
+}
+
+/** Yellow 7+, orange 15+, red 30+ days. */
+@Composable
+fun ageColors(bucket: Int): Pair<Color, Color> {
+    val mk = LocalMk.current
+    return when (bucket) {
+        3 -> mk.dangerBg to mk.dangerText
+        2 -> Color(0xFFFFEDD5) to Color(0xFF9A3412)
+        1 -> Color(0xFFFEF3C7) to Color(0xFF7A5A00)
+        else -> mk.card2 to mk.sub
+    }
+}
+
+@Composable
+fun AgeChip(days: Int, label: String) {
+    val (bg, fg) = ageColors(Aging.bucket(days))
+    Text(
+        label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 9.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
+fun CreditScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val mk = LocalMk.current
     val t = LocalTx.current
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(0) }
     var adding by remember { mutableStateOf(false) }
     var q by remember { mutableStateOf("") }
+    // 0 = everyone, 1 = 7+ days, 2 = 15+, 3 = 30+
+    var ageFilter by remember { mutableStateOf(0) }
     val type = if (tab == 0) PartyType.CUSTOMER else PartyType.SUPPLIER
     val list by rememberFlow(type, initial = emptyList<PartyBalance>()) { app.db.dao().observePartyBalances(type) }
+    val age = rememberCreditAge(app, type)
     val total = list.filter { it.balance > 0 }.sumOf { it.balance }
     val count = list.count { it.balance > 0 }
-    val shown = if (q.isBlank()) list else list.filter { it.party.name.contains(q, true) || it.party.phone.contains(q) }
+    val counts = (1..3).map { b -> list.count { it.balance > 0 && Aging.bucket(age[it.party.id] ?: 0) >= b } }
+    val shown = list
+        .filter { q.isBlank() || it.party.name.contains(q, true) || it.party.phone.contains(q) }
+        .filter { ageFilter == 0 || (it.balance > 0 && Aging.bucket(age[it.party.id] ?: 0) >= ageFilter) }
+        // oldest dues first, then the rest
+        .sortedWith(compareByDescending<PartyBalance> { if (it.balance > 0) (age[it.party.id] ?: 0) else -1 }.thenByDescending { it.balance })
 
     Column(Modifier.fillMaxSize()) {
         Header(t("கடன் கணக்கு", "Credit book")) {
@@ -84,7 +135,7 @@ fun CreditScreen(app: MksApp, nav: Nav) {
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Segmented(listOf(t("வர வேண்டியது", "To receive"), t("கொடுக்க வேண்டியது", "To pay")), tab, { tab = it })
+                Segmented(listOf(t("வர வேண்டியது", "To receive"), t("கொடுக்க வேண்டியது", "To pay")), tab, { tab = it; ageFilter = 0 })
                 Spacer(Modifier.height(10.dp))
                 MkCard(
                     Modifier.fillMaxWidth(), color = if (tab == 0) mk.warningBg else mk.dangerBg, padding = 20.dp,
@@ -97,6 +148,13 @@ fun CreditScreen(app: MksApp, nav: Nav) {
                     MoneyCounter(total, TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Bold), if (tab == 0) mk.warningText else mk.dangerText)
                 }
                 Spacer(Modifier.height(10.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChipBtn(t("எல்லாம்", "All"), selected = ageFilter == 0) { ageFilter = 0 }
+                    ChipBtn("🟡 7+ · ${counts[0]}", selected = ageFilter == 1) { ageFilter = 1 }
+                    ChipBtn("🟠 15+ · ${counts[1]}", selected = ageFilter == 2) { ageFilter = 2 }
+                    ChipBtn("🔴 30+ · ${counts[2]}", selected = ageFilter == 3) { ageFilter = 3 }
+                }
+                Spacer(Modifier.height(10.dp))
                 MkField(q, { q = it }, t("பெயர் / phone தேடு", "Search name / phone"))
                 Spacer(Modifier.height(2.dp))
             }
@@ -104,13 +162,20 @@ fun CreditScreen(app: MksApp, nav: Nav) {
                 EmptyState(t("யாரும் இல்ல", "No one yet"), t("மேல + தட்டி சேருங்க", "Tap + above to add"))
             }
             items(shown, key = { it.party.id }) { pb ->
+                val days = age[pb.party.id]
                 MkCard(Modifier.fillMaxWidth().animateItem(), padding = 12.dp, shape = RoundedCornerShape(22.dp), onClick = { nav.go(Screen.Ledger(pb.party.id)) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Avatar(pb.party.name, pb.party.id)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(pb.party.name, color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (pb.party.phone.isNotBlank()) Label(pb.party.phone)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (pb.balance > 0 && days != null) {
+                                    AgeChip(days, if (days == 0) t("இன்று", "today") else t("$days நாள்", "$days days"))
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                if (pb.party.phone.isNotBlank()) Label(pb.party.phone)
+                            }
                         }
                         Text(
                             Fmt.rupees(pb.balance), fontSize = 18.sp, fontWeight = FontWeight.Bold,
@@ -121,6 +186,14 @@ fun CreditScreen(app: MksApp, nav: Nav) {
                                 else -> mk.sub
                             }
                         )
+                        if (tab == 0 && pb.balance > 0 && pb.party.phone.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            IconBtn(Icons.AutoMirrored.Filled.Send, t("WhatsApp நினைவூட்டு", "Remind on WhatsApp"), {
+                                if (!openWhatsApp(ctx, pb.party.phone, reminderText(t, s.shopName, pb.party.name, pb.balance))) {
+                                    Toast.makeText(ctx, t("WhatsApp திறக்க முடியல", "Could not open WhatsApp"), Toast.LENGTH_SHORT).show()
+                                }
+                            }, tint = mk.successText, bg = mk.successBg, size = 40.dp)
+                        }
                     }
                 }
             }
@@ -142,17 +215,25 @@ fun CreditScreen(app: MksApp, nav: Nav) {
 }
 
 @Composable
-fun PartyEditDialog(party: Party?, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+fun PartyEditDialog(party: Party?, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null, onSave: (String, String) -> Unit) {
+    val mk = LocalMk.current
     val t = LocalTx.current
     var name by remember { mutableStateOf(party?.name ?: "") }
     var phone by remember { mutableStateOf(party?.phone ?: "") }
+    val pickContact = com.mks.store.ui.rememberContactPicker { n, ph -> if (name.isBlank() || party == null) name = n; phone = ph }
     MkDialog(onDismiss) {
         DialogTitle(if (party == null) t("புதுசா சேர்", "Add person") else t("மாற்று", "Edit"))
+        ChipBtn(t("📇 Contacts-ல இருந்து எடு", "📇 Pick from contacts")) { pickContact() }
+        Spacer(Modifier.height(8.dp))
         MkField(name, { name = it }, t("பெயர்", "Name"))
         Spacer(Modifier.height(8.dp))
         MkField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(13) }, t("Phone (WhatsApp)", "Phone (WhatsApp)"), keyboard = KeyboardType.Phone)
         Spacer(Modifier.height(14.dp))
         PillButton(t("சேமி", "Save"), onClick = { onSave(name.trim(), phone.trim()) }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth())
+        if (onDelete != null) {
+            Spacer(Modifier.height(8.dp))
+            PillButton(t("இவரை நீக்கு", "Delete this person"), onClick = onDelete, icon = Icons.Filled.Delete, color = mk.dangerBg, textColor = mk.dangerText, modifier = Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -168,6 +249,8 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
     var payDialog by remember { mutableStateOf(false) }
     var creditDialog by remember { mutableStateOf(false) }
     var editDialog by remember { mutableStateOf(false) }
+    var editEntry by remember { mutableStateOf<LedgerEntry?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     val p = party ?: return
     val isCustomer = p.type == PartyType.CUSTOMER
@@ -228,7 +311,8 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
             }
             if (entries.isEmpty()) item { EmptyState(t("இன்னும் entry இல்ல", "No entries yet"), " ") }
             items(entries, key = { it.id }) { e ->
-                MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp)) {
+                val editable = e.billId == null && e.purchaseId == null
+                MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = if (editable) ({ editEntry = e }) else null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             val title = when (e.type) {
@@ -269,8 +353,48 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
         )
     }
     if (editDialog) {
-        PartyEditDialog(p, onDismiss = { editDialog = false }) { name, phone ->
+        PartyEditDialog(p, onDismiss = { editDialog = false }, onDelete = {
+            if (balance != 0L) Toast.makeText(ctx, t("பாக்கி இருக்கு. முதல்ல கணக்கை முடிங்க", "There is a balance. Settle it first"), Toast.LENGTH_LONG).show()
+            else { editDialog = false; confirmDelete = true }
+        }) { name, phone ->
             scope.launch { app.repo.updateParty(p.copy(name = name, phone = phone)); editDialog = false }
+        }
+    }
+    if (confirmDelete) {
+        ConfirmDialog(
+            t("${p.name}-ஐ நீக்கவா?", "Delete ${p.name}?"),
+            t("இவரோட கணக்கு விவரமும் போயிடும்.", "Their history is removed too."),
+            t("நீக்கு", "Delete"),
+            onYes = {
+                confirmDelete = false
+                scope.launch { if (app.repo.deleteParty(p.id)) nav.back() }
+            },
+            onDismiss = { confirmDelete = false }
+        )
+    }
+    editEntry?.let { e ->
+        val amt = if (e.amountPaise < 0) -e.amountPaise else e.amountPaise
+        MkDialog({ editEntry = null }) {
+            DialogTitle(if (e.type == LedgerType.PAYMENT) t("பணம் entry மாற்று", "Edit payment") else t("கடன் entry மாற்று", "Edit due"))
+            var text by remember(e.id) { mutableStateOf(Fmt.moneyInput(amt)) }
+            var note by remember(e.id) { mutableStateOf(e.note) }
+            MkField(text, { text = it }, t("தொகை", "Amount"), keyboard = KeyboardType.Decimal, suffix = "₹")
+            Spacer(Modifier.height(8.dp))
+            MkField(note, { note = it }, t("குறிப்பு", "Note"))
+            Spacer(Modifier.height(14.dp))
+            val v = com.mks.store.domain.Parse.money(text)
+            PillButton(t("சேமி", "Save"), enabled = v != null && v > 0, modifier = Modifier.fillMaxWidth(), onClick = {
+                val nv = v ?: return@PillButton
+                scope.launch { app.repo.editLedgerEntry(e.id, nv, note.trim()); editEntry = null }
+            })
+            Spacer(Modifier.height(8.dp))
+            PillButton(t("நீக்கு", "Delete"), icon = Icons.Filled.Delete, color = mk.dangerBg, textColor = mk.dangerText, modifier = Modifier.fillMaxWidth(), onClick = {
+                scope.launch {
+                    val gone = app.repo.deleteLedgerEntry(e.id)
+                    editEntry = null
+                    if (gone != null) com.mks.store.ui.UndoState.show(t("Entry நீக்கியாச்சு", "Entry deleted")) { app.repo.restoreLedgerEntry(gone) }
+                }
+            })
         }
     }
 }

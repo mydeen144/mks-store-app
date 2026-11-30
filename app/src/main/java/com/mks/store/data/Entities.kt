@@ -115,7 +115,10 @@ data class Bill(
     val changePaise: Long,
     val creditPaise: Long,
     val status: String,
-    val createdAt: Long
+    val createdAt: Long,
+    /** part of the money received by UPI (GPay / PhonePe), the rest was cash */
+    @ColumnInfo(defaultValue = "0")
+    val upiPaise: Long = 0
 )
 
 @Entity(tableName = "bill_items", indices = [Index("billId"), Index("productId")])
@@ -185,4 +188,14 @@ data class Setting(
 data class BillTotal(
     val createdAt: Long,
     val totalPaise: Long
+)
+
+/** Sales of one item over a period (from bill lines). */
+data class ItemStat(
+    val productId: Long,
+    val name: String,
+    val unitType: String,
+    val qty: Long,
+    val sales: Long,
+    val margin: Long
 )
