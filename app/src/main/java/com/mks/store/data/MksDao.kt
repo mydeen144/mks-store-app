@@ -173,7 +173,8 @@ interface MksDao {
 
     @Query(
         "SELECT i.productId AS productId, MAX(i.productName) AS name, MAX(i.unitType) AS unitType, SUM(i.qty) AS qty, " +
-            "SUM(i.amountPaise) AS sales, SUM(i.amountPaise - i.costPaise) AS margin FROM bill_items i JOIN bills b ON b.id = i.billId " +
+            "SUM(i.amountPaise) AS sales, SUM(i.amountPaise - i.costPaise) AS margin, " +
+            "COUNT(DISTINCT CASE WHEN b.status != 'RETURN' THEN i.billId END) AS bills FROM bill_items i JOIN bills b ON b.id = i.billId " +
             "WHERE b.status != 'CANCELLED' AND b.createdAt >= :s AND b.createdAt < :e GROUP BY i.productId"
     )
     fun observeItemStats(s: Long, e: Long): Flow<List<ItemStat>>
@@ -266,6 +267,28 @@ interface MksDao {
 
     @Query("SELECT * FROM day_close WHERE day = :day")
     fun observeDayClose(day: Long): Flow<DayClose?>
+
+    // ---------- Day In / Day Out ----------
+    @Query(
+        "SELECT p.name AS name, p.type AS partyType, l.type AS type, l.amountPaise AS amount, l.createdAt AS createdAt " +
+            "FROM ledger l JOIN parties p ON p.id = l.partyId WHERE l.createdAt >= :s AND l.createdAt < :e ORDER BY l.createdAt"
+    )
+    suspend fun ledgerRows(s: Long, e: Long): List<LedgerRow>
+
+    @Query("SELECT * FROM day_close WHERE day = :day")
+    suspend fun dayClose(day: Long): DayClose?
+
+    @Query("SELECT * FROM day_close WHERE closedAt IS NULL AND day < :today ORDER BY day DESC LIMIT 1")
+    fun observeOpenOldDay(today: Long): Flow<DayClose?>
+
+    @Query("SELECT * FROM day_close WHERE closedAt IS NOT NULL AND day < :day ORDER BY day DESC LIMIT 1")
+    suspend fun lastClosedBefore(day: Long): DayClose?
+
+    @Query("SELECT * FROM purchases WHERE createdAt >= :s AND createdAt < :e ORDER BY createdAt")
+    suspend fun purchasesBetween(s: Long, e: Long): List<Purchase>
+
+    @Query("SELECT * FROM products")
+    suspend fun allProducts(): List<Product>
 
     // ---------- Settings ----------
     @Query("SELECT * FROM settings")

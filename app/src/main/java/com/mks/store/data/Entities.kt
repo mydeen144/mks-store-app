@@ -207,7 +207,9 @@ data class ItemStat(
     val unitType: String,
     val qty: Long,
     val sales: Long,
-    val margin: Long
+    val margin: Long,
+    /** how many bills (customers) bought it */
+    val bills: Int = 0
 )
 
 /** Shop running costs: rent, current, transport, wages… They come off the profit. */
@@ -220,12 +222,25 @@ data class Expense(
     val createdAt: Long
 )
 
-/** End-of-day cash count. [day] = start of that day (ms). */
+/**
+ * One shop day. Day In saves the counted opening cash ([createdAt] = opening time).
+ * Day Out fills [expectedPaise], [countedPaise] and [closedAt]. [day] = start of that day (ms).
+ */
 @Entity(tableName = "day_close")
 data class DayClose(
     @PrimaryKey val day: Long,
     val openingPaise: Long,
     val expectedPaise: Long,
     val countedPaise: Long,
+    val createdAt: Long,
+    val closedAt: Long? = null
+)
+
+/** A credit-book line with the person's name, for the day report. */
+data class LedgerRow(
+    val name: String,
+    val partyType: String,
+    val type: String,
+    val amount: Long,
     val createdAt: Long
 )

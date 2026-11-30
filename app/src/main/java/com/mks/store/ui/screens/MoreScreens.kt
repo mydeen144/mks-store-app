@@ -268,108 +268,223 @@ fun dailyReportText(
 }
 
 @Composable
-fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav) {
+fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = app.db.dao()
-    val (start, end) = remember { Days.today() }
-
-    val sales by rememberFlow(initial = 0L) { dao.observeSales(start, end) }
-    val bills by rememberFlow(initial = 0) { dao.observeBillCount(start, end) }
-    val billMoney by rememberFlow(initial = 0L) { dao.observeCashSales(start, end) }
-    val upi by rememberFlow(initial = 0L) { dao.observeUpiSales(start, end) }
-    val collected by rememberFlow(initial = 0L) { dao.observePayments(PartyType.CUSTOMER, start, end) }
-    val supplierPaid by rememberFlow(initial = 0L) { dao.observePayments(PartyType.SUPPLIER, start, end) }
-    val purchasePaid by rememberFlow(initial = 0L) { dao.observePurchasePaid(start, end) }
-    val expenses by rememberFlow(initial = 0L) { dao.observeExpenseTotal(start, end) }
-    val margin by rememberFlow(initial = 0L) { dao.observeItemMargin(start, end) }
-    val roundOff by rememberFlow(initial = 0L) { dao.observeRoundOff(start, end) }
-    val discount by rememberFlow(initial = 0L) { dao.observeDiscount(start, end) }
-    val homeUse by rememberFlow(initial = 0L) { dao.observeHomeUse(start, end) }
-    val waste by rememberFlow(initial = 0L) { dao.observeWaste(start, end) }
-    val creditGiven by rememberFlow(initial = 0L) { dao.observeCreditGiven(start, end) }
-    val closed by rememberFlow(initial = null as com.mks.store.data.DayClose?) { dao.observeDayClose(start) }
-
-    var opening by remember { mutableStateOf("") }
+    var refresh by remember { mutableStateOf(0) }
+    var r by remember { mutableStateOf<com.mks.store.ui.DayReport?>(null) }
+    val closed by rememberFlow(day, initial = null as com.mks.store.data.DayClose?) { dao.observeDayClose(day) }
+    var opening by remember { mutableStateOf<String?>(null) }
     var counted by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        val last = dao.lastDayClose()
-        opening = when {
-            last == null -> ""
-            last.day == start -> Fmt.moneyInput(last.openingPaise)
-            else -> Fmt.moneyInput(last.countedPaise)
-        }
-        if (last?.day == start) counted = Fmt.moneyInput(last.countedPaise)
-    }
+    var markEmpty by remember { mutableStateOf(false) }
+    var sendFile by remember { mutableStateOf<java.io.File?>(null) }
+    var busy by remember { mutableStateOf(false) }
 
-    val open = Parse.money(opening) ?: 0L
-    val expected = Accounts.expectedCash(open, billMoney, upi, collected, purchasePaid, supplierPaid, expenses)
+    LaunchedEffect(refresh) {
+        val rep = com.mks.store.ui.collectDayReport(app, day)
+        r = rep
+        if (opening == null) opening = Fmt.moneyInput(rep.opening)
+        dao.dayClose(day)?.takeIf { it.closedAt != null && counted.isBlank() }?.let { counted = Fmt.moneyInput(it.countedPaise) }
+    }
+    val rep = r
+    val open = Parse.money(opening.orEmpty()) ?: 0L
+    val expected = rep?.let { it.expected - it.opening + open } ?: 0L
     val count = Parse.money(counted)
-    val profit = Accounts.profit(margin, roundOff, discount, homeUse, waste, expenses)
-    val report = dailyReportText(t, s.shopName, start, sales, bills, profit, billMoney - upi, upi, creditGiven, collected, expenses, waste, homeUse, expected, count)
+    val isToday = day == Days.today().first
+
+    fun makePdf(): java.io.File? = rep?.let { com.mks.store.ui.DayReportPdf.write(ctx, com.mks.store.ui.shopInfo(s), it.copy(opening = open, expected = expected), count, t.ta) }
 
     Column(Modifier.fillMaxSize()) {
-        Header(t("இன்றைய கணக்கு முடி", "Close the day"), onBack = { nav.back() }, subtitle = Fmt.date(start))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            MkCard(Modifier.fillMaxWidth(), padding = 18.dp, shape = RoundedCornerShape(26.dp)) {
-                ReportLine(t("காலையில கல்லாவில் இருந்தது", "Cash at opening"), null)
-                MkField(opening, { opening = it }, t("தொடக்க பணம்", "Opening cash"), keyboard = KeyboardType.Decimal, suffix = "₹")
+        Header("Day Out", onBack = { nav.back() }, subtitle = Fmt.date(day) + (if (closed?.closedAt != null) " · " + t("முடிஞ்சது ✓", "closed ✓") else ""))
+        if (rep == null) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+        } else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Label(t("எல்லாம் சரியா இருக்கான்னு பாருங்க. ஏதாவது விட்டுப்போயிருந்தா \"சேர்\" தட்டி சேர்த்துட்டு, கடைசில Day Out பண்ணுங்க.",
+                "Check everything. If something is missing, add it with the buttons, then do Day Out at the end."))
+
+            // 1. Drawer
+            Section(t("1. கல்லா (ரொக்கம்)", "1. Cash drawer")) {
+                MkField(opening.orEmpty(), { opening = it }, t("Day In-ல இருந்தது", "At Day In"), keyboard = KeyboardType.Decimal, suffix = "₹")
+                Spacer(Modifier.height(6.dp))
+                ReportLine(t("+ பில் ரொக்கம்", "+ Cash from bills"), rep.cash)
+                ReportLine(t("+ கடன் வசூல்", "+ Credit collected"), rep.collected)
+                ReportLine(t("− சரக்குக்கு கொடுத்தது", "− Paid for stock"), rep.purchasePaid + rep.supplierPaid)
+                ReportLine(t("− செலவு", "− Expenses"), rep.expenses)
+                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = mk.line)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(t("இருக்கணும்", "Should be"), color = mk.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text(Fmt.rupees(expected), color = mk.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                }
+                Label("UPI " + Fmt.rupees(rep.upi) + t(" வங்கிக்கு போயிருக்கு", " went to the bank"))
                 Spacer(Modifier.height(8.dp))
-                ReportLine(t("+ பில் ரொக்கம்", "+ Cash from bills"), billMoney - upi)
-                ReportLine(t("+ கடன் வசூல்", "+ Credit collected"), collected)
-                ReportLine(t("− சரக்குக்கு கொடுத்தது", "− Paid for stock"), purchasePaid + supplierPaid)
-                ReportLine(t("− செலவு", "− Expenses"), expenses)
-                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = mk.line)
-                Text(t("கல்லாவில் இருக்கணும்", "Drawer should have"), color = mk.sub, fontSize = 14.sp)
-                MoneyCounter(expected, TextStyle(fontSize = 32.sp, fontWeight = FontWeight.Bold), mk.text)
-                Label(t("UPI ", "UPI ") + Fmt.rupees(upi) + t(" வங்கிக்கு போயிருக்கு", " went to the bank"))
-            }
-            MkCard(Modifier.fillMaxWidth(), padding = 18.dp, shape = RoundedCornerShape(26.dp)) {
-                MkField(counted, { counted = it }, t("எண்ணிப் பார்த்த பணம்", "Cash counted"), keyboard = KeyboardType.Decimal, suffix = "₹")
+                MkField(counted, { counted = it }, t("இப்போ கல்லாவில் எண்ணியது", "Counted now"), keyboard = KeyboardType.Decimal, suffix = "₹")
                 if (count != null) {
                     val d = count - expected
-                    Spacer(Modifier.height(8.dp))
                     Text(
-                        when {
-                            d == 0L -> "✓ " + t("சரியா இருக்கு", "Matches")
-                            d < 0 -> t("குறைவு ", "Short by ") + Fmt.rupees(-d)
-                            else -> t("கூடுதல் ", "Extra ") + Fmt.rupees(d)
-                        },
-                        color = if (d == 0L) mk.successText else if (d < 0) mk.dangerText else mk.warningText,
-                        fontSize = 20.sp, fontWeight = FontWeight.Bold
+                        when { d == 0L -> "✓ " + t("சரியா இருக்கு", "Matches"); d < 0 -> t("குறைவு ", "Short ") + Fmt.rupees(-d); else -> t("கூடுதல் ", "Extra ") + Fmt.rupees(d) },
+                        color = if (d == 0L) mk.successText else if (d < 0) mk.dangerText else mk.warningText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 6.dp)
                     )
+                    if (d != 0L) Label(t("வித்தியாசம் இருந்தா: விட்டுப்போன செலவு, கடன் வசூல், சரக்கு பணம் இருக்கான்னு கீழ பாருங்க.", "If it differs, check below for a missed expense, collection or stock payment."))
                 }
             }
-            MkCard(Modifier.fillMaxWidth(), padding = 18.dp, shape = RoundedCornerShape(26.dp)) {
-                Text(report, color = mk.text, fontSize = 14.sp, lineHeight = 20.sp)
+
+            // 2. Summary + profit
+            Section(t("2. விற்பனை & லாபம்", "2. Sales & profit")) {
+                ReportLine(t("விற்பனை (${rep.bills} பில்)", "Sales (${rep.bills} bills)"), rep.sales)
+                ReportLine(t("ரொக்கம் / UPI", "Cash / UPI"), null, Fmt.rupees(rep.cash) + " / " + Fmt.rupees(rep.upi))
+                if (rep.discount > 0) ReportLine(t("தள்ளுபடி", "Discounts"), -rep.discount)
+                if (rep.returns > 0) ReportLine(t("திரும்ப வந்தது", "Returns"), -rep.returns)
+                ReportLine(t("பொருள் லாபம்", "Item margin"), rep.margin)
+                ReportLine(t("− வீட்டுக்கு / வீணானது / செலவு", "− Home / spoiled / expenses"), -(rep.homeUse + rep.waste + rep.expenses))
+                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = mk.line)
+                Row { Text(t("நிகர லாபம்", "Net profit"), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); Text(Fmt.rupees(rep.profit), color = mk.successText, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.height(8.dp))
+                SmallBtn(t("பில்கள் பார் / மாற்று", "See / fix bills")) { nav.go(com.mks.store.ui.Screen.Bills) }
             }
-            if (closed != null) Label("✓ " + t("இன்று முடிச்சாச்சு · ", "Closed today · ") + Fmt.time(closed!!.createdAt))
+
+            // 3. Item by item
+            Section(t("3. ஒவ்வொரு பொருளும் (பில் · அளவு · விற்பனை · லாபம்)", "3. Each item (bills · qty · sales · profit)")) {
+                if (rep.items.isEmpty()) Label(t("இன்று விற்பனை இல்ல", "No sales today"))
+                for (st in rep.items) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(st.name, color = mk.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(t("${st.bills} பேர் · ", "${st.bills} bills · ") + Fmt.qty(st.qty, st.unitType) + " · " + Fmt.rupees(st.sales), color = mk.sub, fontSize = 13.sp)
+                        }
+                        Text(Fmt.rupees(st.margin), color = if (st.margin >= 0) mk.successText else mk.dangerText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // 4. Credit
+            Section(t("4. கடன்", "4. Credit")) {
+                ReportLine(t("இன்று கடன் போனது", "Credit given today"), rep.creditGiven)
+                ReportLine(t("இன்று வசூல்", "Collected today"), rep.collected)
+                for (l in rep.ledger) {
+                    Text("• " + l.name + " · " + Fmt.time(l.createdAt) + " · " + (if (l.amount > 0) "+" else "−") + Fmt.rupees(kotlin.math.abs(l.amount)), color = mk.sub, fontSize = 13.sp)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = mk.line)
+                ReportLine(t("வர வேண்டியது (${rep.dueCustomers.size} பேர்)", "To receive (${rep.dueCustomers.size})"), rep.dueCustomers.sumOf { it.amount })
+                for (d in rep.dueCustomers.take(8)) Text("• " + d.name + " · " + t("${d.days} நாள்", "${d.days} days") + " · " + Fmt.rupees(d.amount), color = mk.sub, fontSize = 13.sp)
+                if (rep.dueCustomers.size > 8) Label(t("…மீதி PDF-ல", "…rest in the PDF"))
+                ReportLine(t("கொடுக்க வேண்டியது", "To pay suppliers"), rep.dueSuppliers.sumOf { it.amount })
+                Spacer(Modifier.height(8.dp))
+                SmallBtn(t("கடன் / வசூல் சேர்", "Add credit / payment")) { nav.go(com.mks.store.ui.Screen.Credit) }
+            }
+
+            // 5. Money out
+            Section(t("5. செலவு · வீணானது · வீட்டுக்கு · சரக்கு", "5. Expenses · spoiled · home · stock")) {
+                ReportLine(t("செலவு", "Expenses"), rep.expenses)
+                ReportLine(t("வீணானது", "Spoiled"), rep.waste)
+                ReportLine(t("வீட்டுக்கு", "Home use"), rep.homeUse)
+                ReportLine(t("சரக்கு வாங்கினது", "Stock bought"), rep.purchases)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallBtn(t("+ செலவு", "+ Expense"), Modifier.weight(1f)) { nav.go(com.mks.store.ui.Screen.Expenses) }
+                    SmallBtn(t("+ வீணானது", "+ Spoiled"), Modifier.weight(1f)) { nav.go(com.mks.store.ui.Screen.Waste) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallBtn(t("+ வீட்டுக்கு", "+ Home use"), Modifier.weight(1f)) { nav.go(com.mks.store.ui.Screen.HomeUse) }
+                    SmallBtn(t("+ சரக்கு", "+ Stock bought"), Modifier.weight(1f)) { nav.go(com.mks.store.ui.Screen.Purchase) }
+                }
+            }
+
+            // 6. Tomorrow
+            Section(t("6. நாளைக்கு வாங்க வேண்டியது", "6. To buy tomorrow")) {
+                Label(t("இன்று வித்ததை வச்சு, காலியானது / தீரப்போறது.", "From today's sales: what ran out or will run out."))
+                if (rep.toBuy.isEmpty()) Label(t("எதுவும் இல்ல", "Nothing"))
+                for (b in rep.toBuy) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text((if (b.outOfStock) "● " else "") + displayName(b.product, t.ta), color = if (b.outOfStock) mk.dangerText else mk.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(t("வித்தது ", "Sold ") + Fmt.qty(b.soldToday, b.product.unitType) + t(" · இருப்பு ", " · stock ") + Fmt.qty(b.stock, b.product.unitType), color = mk.sub, fontSize = 13.sp)
+                        }
+                        Text(Fmt.qty(b.suggest, b.product.unitType), color = mk.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Label(t("எது காலி ஆச்சுன்னு தெரிஞ்சா சொல்லுங்க (முதல் நாள் stock தெரியாது):", "Tell what ran out (on the first day stock isn't known):"))
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallBtn(t("+ காலி ஆனது", "+ Ran out"), Modifier.weight(1f)) { markEmpty = true }
+                    SmallBtn(t("Supplier-க்கு அனுப்பு", "Send to supplier"), Modifier.weight(1f)) { nav.go(com.mks.store.ui.Screen.ToBuy) }
+                }
+            }
             Spacer(Modifier.height(4.dp))
         }
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PillButton(t("முடி", "Close day"), icon = Icons.Filled.Check, enabled = count != null, modifier = Modifier.weight(1f), onClick = {
-                val c = count ?: return@PillButton
-                scope.launch {
-                    app.repo.closeDay(start, open, expected, c)
-                    Toast.makeText(ctx, t("இன்றைய கணக்கு முடிஞ்சது", "Day closed"), Toast.LENGTH_SHORT).show()
-                }
+        if (rep != null) Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(if (closed?.closedAt != null) t("மறுபடி Day Out", "Day Out again") else "Day Out", icon = Icons.Filled.Check,
+                enabled = count != null && !busy, modifier = Modifier.weight(1f), onClick = {
+                    val c = count ?: return@PillButton
+                    busy = true
+                    scope.launch {
+                        app.repo.dayOut(day, open, expected, c)
+                        sendFile = try { makePdf() } catch (e: Exception) { null }
+                        busy = false
+                        if (sendFile == null) Toast.makeText(ctx, t("PDF ஆகல", "Could not make the PDF"), Toast.LENGTH_LONG).show()
+                    }
+                })
+            PillButton("PDF", icon = Icons.AutoMirrored.Filled.Send, color = mk.successBg, textColor = mk.successText, modifier = Modifier.weight(0.6f), onClick = {
+                sendFile = try { makePdf() } catch (e: Exception) { null }
             })
-            PillButton(t("Report அனுப்பு", "Send report"), icon = Icons.AutoMirrored.Filled.Send, color = mk.successBg, textColor = mk.successText, modifier = Modifier.weight(1f), onClick = {
-                try {
-                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report), null))
-                } catch (_: Exception) { }
+        }
+    }
+
+    if (markEmpty) ProductPickerDialog(app, onPick = { p ->
+        markEmpty = false
+        scope.launch {
+            app.repo.saveProduct(p.copy(minStock = if (p.minStock > 0) p.minStock else (if (p.unitType == UnitType.PIECE) 2L else 1000L)), 0L)
+            Toast.makeText(ctx, displayName(p, t.ta) + t(" காலி-ன்னு குறிச்சாச்சு", " marked out of stock"), Toast.LENGTH_SHORT).show()
+            refresh++
+        }
+    }, onDismiss = { markEmpty = false })
+
+    sendFile?.let { f ->
+        val owner = s.raw["owner_phone"].orEmpty()
+        val email = s.raw["owner_email"].orEmpty()
+        val title = s.shopName + " · " + t("தினசரி கணக்கு ", "Day report ") + Fmt.date(day)
+        com.mks.store.ui.MkDialog({ sendFile = null }) {
+            com.mks.store.ui.DialogTitle(if (closed?.closedAt != null) t("Day Out ஆச்சு ✓", "Day Out done ✓") else t("Report ரெடி", "Report ready"))
+            Text(t("A to Z முழு கணக்கு PDF-ஆ ரெடி. எங்க அனுப்பணும்?", "The full A-to-Z report PDF is ready. Where to send it?"), color = mk.text, fontSize = 15.sp)
+            if (owner.isBlank() && email.isBlank()) Label(t("Settings → Report அனுப்ப-ல உங்க WhatsApp நம்பர் / mail போட்டா நேரா அங்க போகும்.", "Add your WhatsApp number / email in Settings → Report to send straight there."))
+            Spacer(Modifier.height(12.dp))
+            PillButton("WhatsApp" + if (owner.isNotBlank()) " · $owner" else "", icon = Icons.AutoMirrored.Filled.Send, modifier = Modifier.fillMaxWidth(), onClick = {
+                try { com.mks.store.ui.DayReportPdf.sendWhatsApp(ctx, f, owner, title) } catch (_: Exception) { }
+            })
+            Spacer(Modifier.height(8.dp))
+            PillButton("Mail" + if (email.isNotBlank()) " · $email" else "", color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth(), onClick = {
+                try { com.mks.store.ui.DayReportPdf.sendMail(ctx, f, email, title, title) } catch (_: Exception) { }
             })
         }
     }
 }
 
 @Composable
-private fun ReportLine(label: String, value: Long?) {
+private fun Section(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val mk = LocalMk.current
+    MkCard(Modifier.fillMaxWidth(), padding = 16.dp, shape = RoundedCornerShape(24.dp)) {
+        Text(title, color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+        content()
+    }
+}
+
+@Composable
+private fun SmallBtn(text: String, modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
+    val mk = LocalMk.current
+    PillButton(text, onClick = onClick, color = mk.primaryBg, textColor = mk.primary, height = 44.dp, fontSize = 14, modifier = modifier)
+}
+
+@Composable
+private fun ReportLine(label: String, value: Long?, text: String? = null) {
     val mk = LocalMk.current
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Text(label, color = mk.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        if (value != null) Text(Fmt.rupees(value), color = mk.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        val v = text ?: value?.let { Fmt.rupees(it) }
+        if (v != null) Text(v, color = mk.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
@@ -36,6 +37,9 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +60,7 @@ import com.mks.store.domain.Days
 import com.mks.store.domain.Fmt
 import com.mks.store.ui.AppSettings
 import com.mks.store.ui.IconBtn
+import com.mks.store.ui.Label
 import com.mks.store.ui.LocalMk
 import com.mks.store.ui.LocalTx
 import com.mks.store.ui.MkCard
@@ -135,6 +140,35 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
         }
 
         com.mks.store.ui.UpdateCard()
+
+        // Day In / Day Out
+        val todayDay by rememberFlow(initial = null as com.mks.store.data.DayClose?) { dao.observeDayClose(start) }
+        val oldOpen by rememberFlow(initial = null as com.mks.store.data.DayClose?) { dao.observeOpenOldDay(start) }
+        var dayInDialog by remember { mutableStateOf(false) }
+        var loaded by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(3400) // after the opening animation
+            loaded = true
+            if (dao.dayClose(start) == null && !DayInAsked.done) { DayInAsked.done = true; dayInDialog = true }
+        }
+        oldOpen?.let { od ->
+            Alert(Icons.Filled.Lock, mk.dangerText, mk.dangerBg, t("${Fmt.date(od.day)} Day Out பண்ணல · இப்போ பண்ணு", "${Fmt.date(od.day)} not closed · Day Out now")) { nav.go(Screen.DayClose(od.day)) }
+        }
+        val td = todayDay
+        when {
+            td == null -> if (loaded) Alert(Icons.Filled.Lock, mk.primary, mk.primaryBg, t("Day In: கல்லாவில் எவ்வளவு இருக்கு?", "Day In: how much cash is in the drawer?")) { dayInDialog = true }
+            td.closedAt == null -> MkCard(Modifier.fillMaxWidth(), padding = 12.dp, shape = RoundedCornerShape(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Day In ✓ " + Fmt.time(td.createdAt), color = mk.successText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(t("கல்லா ", "Drawer ") + Fmt.rupees(td.openingPaise), color = mk.sub, fontSize = 13.sp)
+                    }
+                    com.mks.store.ui.PillButton("Day Out", onClick = { nav.go(Screen.DayClose(start)) }, height = 44.dp, fontSize = 15)
+                }
+            }
+            else -> Alert(Icons.Filled.Check, mk.successText, mk.successBg, t("இன்று Day Out ஆச்சு ✓ · மறுபடி பார்", "Day Out done today ✓ · open again")) { nav.go(Screen.DayClose(start)) }
+        }
+        if (dayInDialog) DayInDialog(app, start) { dayInDialog = false }
 
         if (!s.raw["handed_over"].isNullOrBlank()) {
             val take = com.mks.store.ui.rememberHandoverReceive(app)
@@ -271,10 +305,7 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
             QuickAction(Icons.Filled.DeleteSweep, t("வீணானது", "Spoiled"), mk.warningText, Modifier.weight(1f)) { nav.go(Screen.Waste) }
             QuickAction(Icons.Filled.Checklist, t("வாங்க list", "To buy"), mk.primary, Modifier.weight(1f)) { nav.go(Screen.ToBuy) }
         }
-        com.mks.store.ui.PillButton(
-            t("இன்றைய கணக்கு முடி", "Close today's account"), onClick = { nav.go(Screen.DayClose) },
-            icon = Icons.Filled.Lock, color = mk.card, textColor = mk.text, height = 56.dp, fontSize = 16, modifier = Modifier.fillMaxWidth()
-        )
+
         Spacer(Modifier.height(12.dp))
     }
 }
@@ -329,5 +360,35 @@ private fun QuickAction(icon: ImageVector, label: String, tint: Color, modifier:
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
         Spacer(Modifier.height(6.dp))
         Text(label, color = mk.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, lineHeight = 16.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+
+/** Asked once per app start, so it doesn't nag after "later". */
+private object DayInAsked { var done = false }
+
+@Composable
+private fun DayInDialog(app: MksApp, day: Long, onDone: () -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        app.db.dao().lastClosedBefore(day)?.let { if (it.countedPaise >= 0) text = Fmt.moneyInput(it.countedPaise) }
+    }
+    val v = com.mks.store.domain.Parse.money(text.ifBlank { "0" })
+    com.mks.store.ui.MkDialog(onDone) {
+        com.mks.store.ui.DialogTitle(t("Day In · கடை தொடக்கம்", "Day In · shop opens"))
+        Text(t("கல்லாவில் இருக்கிற பணத்தை எண்ணிப் பார்த்து போடுங்க.", "Count the cash in the drawer and enter it."), color = mk.text, fontSize = 15.sp)
+        Spacer(Modifier.height(10.dp))
+        com.mks.store.ui.MkField(text, { text = it }, t("கல்லாவில் இருக்கிறது", "Cash in drawer"), keyboard = androidx.compose.ui.text.input.KeyboardType.Decimal, suffix = "₹")
+        Label(t("நேத்து Day Out-ல எண்ணியது முன்னாடியே வந்திருக்கும். மாறியிருந்தா மாத்துங்க.", "Last Day Out count is filled in. Change it if different."))
+        Spacer(Modifier.height(14.dp))
+        com.mks.store.ui.PillButton("Day In", icon = Icons.Filled.Check, enabled = v != null, modifier = Modifier.fillMaxWidth(), onClick = {
+            val a = v ?: return@PillButton
+            scope.launch { app.repo.dayIn(day, a); onDone() }
+        })
+        Spacer(Modifier.height(8.dp))
+        com.mks.store.ui.PillButton(t("பிறகு", "Later"), onClick = onDone, color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth())
     }
 }

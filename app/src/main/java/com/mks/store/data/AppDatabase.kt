@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         Purchase::class, PurchaseItem::class, StockMove::class, LedgerEntry::class, Setting::class,
         Expense::class, DayClose::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -47,9 +47,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v5: Day In / Day Out. Days closed before this are marked closed. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE day_close ADD COLUMN closedAt INTEGER")
+                db.execSQL("UPDATE day_close SET closedAt = createdAt WHERE countedPaise >= 0")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

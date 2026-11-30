@@ -68,7 +68,7 @@ sealed interface Screen {
     data object Expenses : Screen
     data object Waste : Screen
     data object ToBuy : Screen
-    data object DayClose : Screen
+    data class DayClose(val day: Long) : Screen
     data object Settings : Screen
 }
 
@@ -201,7 +201,7 @@ private fun MainNav(app: MksApp, s: AppSettings) {
             Screen.Waste -> HomeUseScreen(app, s, nav, waste = true)
             Screen.Expenses -> com.mks.store.ui.screens.ExpensesScreen(app, s, nav)
             Screen.ToBuy -> com.mks.store.ui.screens.ToBuyScreen(app, s, nav)
-            Screen.DayClose -> com.mks.store.ui.screens.DayCloseScreen(app, s, nav)
+            is Screen.DayClose -> com.mks.store.ui.screens.DayCloseScreen(app, s, nav, screen.day)
             Screen.Credit -> CreditScreen(app, s, nav)
             is Screen.Ledger -> LedgerScreen(app, s, nav, screen.partyId)
             Screen.Reports -> ReportsScreen(app, nav)

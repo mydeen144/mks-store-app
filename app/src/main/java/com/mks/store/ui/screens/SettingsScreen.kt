@@ -73,6 +73,8 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var upiId by remember { mutableStateOf(s.raw["upi_id"].orEmpty()) }
     var hasPin by remember { mutableStateOf(runCatching { app.secure.hasPin() }.getOrDefault(false)) }
     var giveDialog by remember { mutableStateOf(false) }
+    var ownerPhone by remember { mutableStateOf(s.raw["owner_phone"].orEmpty()) }
+    var ownerEmail by remember { mutableStateOf(s.raw["owner_email"].orEmpty()) }
     var printerDialog by remember { mutableStateOf(false) }
     val askBt = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) printerDialog = true
@@ -170,6 +172,16 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                         toast(t("சேமிச்சாச்சு", "Saved"))
                     }
                 }, enabled = changed && (upiId.isBlank() || com.mks.store.domain.Upi.valid(upiId)), height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+            }
+
+            Section(t("Day Out report அனுப்ப", "Send Day Out report to")) {
+                MkField(ownerPhone, { ownerPhone = it.filter { c -> c.isDigit() || c == '+' }.take(13) }, t("உங்க WhatsApp நம்பர்", "Your WhatsApp number"), keyboard = KeyboardType.Phone)
+                Spacer(Modifier.height(8.dp))
+                MkField(ownerEmail, { ownerEmail = it.trim().take(80) }, t("உங்க Email", "Your email"), keyboard = KeyboardType.Email)
+                Spacer(Modifier.height(8.dp))
+                PillButton(t("சேமி", "Save"), onClick = {
+                    scope.launch { app.putSetting("owner_phone", ownerPhone); app.putSetting("owner_email", ownerEmail); toast(t("சேமிச்சாச்சு", "Saved")) }
+                }, enabled = ownerPhone != s.raw["owner_phone"].orEmpty() || ownerEmail != s.raw["owner_email"].orEmpty(), height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
             }
 
             Section(t("Bill printer (Bluetooth)", "Bill printer (Bluetooth)")) {

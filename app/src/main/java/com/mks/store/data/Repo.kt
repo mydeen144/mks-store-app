@@ -394,8 +394,25 @@ class Repo(private val db: AppDatabase) {
 
     // ---------------- Day close ----------------
 
-    suspend fun closeDay(day: Long, opening: Long, expected: Long, counted: Long) =
-        dao.putDayClose(DayClose(day = day, openingPaise = opening, expectedPaise = expected, countedPaise = counted, createdAt = now()))
+    /** Day In: the cash counted in the drawer when the shop opens. */
+    suspend fun dayIn(day: Long, opening: Long) = db.withTransaction {
+        val old = dao.dayClose(day)
+        dao.putDayClose(
+            old?.copy(openingPaise = opening)
+                ?: DayClose(day = day, openingPaise = opening, expectedPaise = 0, countedPaise = -1, createdAt = now())
+        )
+    }
+
+    /** Day Out: what should be there, what was counted. */
+    suspend fun dayOut(day: Long, opening: Long, expected: Long, counted: Long) = db.withTransaction {
+        val old = dao.dayClose(day)
+        dao.putDayClose(
+            DayClose(
+                day = day, openingPaise = opening, expectedPaise = expected, countedPaise = counted,
+                createdAt = old?.createdAt ?: now(), closedAt = now()
+            )
+        )
+    }
 
     // ---------------- Settings ----------------
 
