@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,12 +62,14 @@ import com.mks.store.ui.Tab
 import com.mks.store.ui.bounceClick
 import com.mks.store.ui.rememberFlow
 import com.mks.store.ui.riseIn
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val dao = app.db.dao()
+    val scope = rememberCoroutineScope()
     val range = remember { Days.today() }
     val (start, end) = range
 
@@ -122,6 +125,19 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
         }
 
         com.mks.store.ui.UpdateCard()
+
+        if (!s.raw["handed_over"].isNullOrBlank()) {
+            val take = com.mks.store.ui.rememberHandoverReceive(app)
+            MkCard(Modifier.fillMaxWidth(), color = mk.warningBg, shape = RoundedCornerShape(22.dp)) {
+                Text(t("Data இன்னொரு phone-ல இருக்கு", "Data is on another phone"), color = mk.warningText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(t("திரும்ப வாங்கும் வரை இங்க பில் போடாதீங்க.", "Don't make bills here until you take it back."), color = mk.warningText, fontSize = 14.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.mks.store.ui.PillButton(t("📥 திரும்ப வாங்கு", "📥 Take back"), onClick = take, height = 44.dp, fontSize = 14, modifier = Modifier.weight(1f))
+                    com.mks.store.ui.PillButton(t("மூடு", "Hide"), onClick = { scope.launch { app.repo.put("handed_over", "") } }, color = mk.card, textColor = mk.text, height = 44.dp, fontSize = 14, modifier = Modifier.weight(1f))
+                }
+            }
+        }
 
         // Today
         MkCard(

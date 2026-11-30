@@ -72,6 +72,8 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var shopAddress by remember { mutableStateOf(s.raw["shop_address"].orEmpty()) }
     var upiId by remember { mutableStateOf(s.raw["upi_id"].orEmpty()) }
     var hasPin by remember { mutableStateOf(app.secure.hasPin()) }
+    var giveDialog by remember { mutableStateOf(false) }
+    val takeData = com.mks.store.ui.rememberHandoverReceive(app)
     var setPinDialog by remember { mutableStateOf(false) }
     var removePinDialog by remember { mutableStateOf(false) }
     var bio by remember { mutableStateOf(app.secure.bioEnabled) }
@@ -225,6 +227,19 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }
             }
 
+            Section(t("இன்னொரு phone", "Another phone")) {
+                Label(t(
+                    "வெளியே போகும்போது இன்னொருத்தர் phone-ல கடையை நடத்த: அந்த phone-ல app போட்டு, இங்க \"Data கொடு\", அங்க \"Data வாங்கு\". Internet வேண்டாம், ஒரே Wi-Fi / Hotspot போதும்.",
+                    "To run the shop from someone else's phone: install the app there, tap \"Give data\" here and \"Take data\" there. No internet needed, just the same Wi-Fi / hotspot."
+                ))
+                Spacer(Modifier.height(8.dp))
+                PillButton(t("App link அனுப்பு", "Send app link"), onClick = { com.mks.store.ui.shareAppLink(ctx, t) }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                PillButton(t("📤 Data கொடு", "📤 Give data"), onClick = { giveDialog = true }, height = 52.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                PillButton(t("📥 Data வாங்கு", "📥 Take data"), onClick = { takeData() }, color = mk.primaryBg, textColor = mk.primary, height = 52.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+            }
+
             Section(t("App update", "App update")) {
                 val build = remember { com.mks.store.security.Updater.currentBuild(ctx) }
                 Label(t("இப்போ இருக்கிறது: build $build", "Installed: build $build"))
@@ -253,6 +268,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
         }
     }
 
+    if (giveDialog) com.mks.store.ui.HandoverSendDialog(app) { giveDialog = false }
     if (setPinDialog) {
         SetPinDialog(app, onDone = { setPinDialog = false; hasPin = true; toast(t("PIN வச்சாச்சு", "PIN set")) }, onDismiss = { setPinDialog = false })
     }

@@ -156,7 +156,13 @@ private fun MainNav(app: MksApp, s: AppSettings) {
             app.repo.put("seed_v1", "1")
         }
     }
-    LaunchedEffect(Unit) { Backup.autoBackup(app) }
+    LaunchedEffect(Unit) {
+        // Data just came from another phone: forget that phone's backup place
+        if (com.mks.store.security.Handover.takeReceived(app)) {
+            for (k in listOf("backup_uri", "last_backup", "backup_error", "handed_over")) app.repo.put(k, "")
+        }
+        Backup.autoBackup(app)
+    }
     LaunchedEffect(Unit) { UpdateState.available = com.mks.store.security.Updater.check(app) }
 
     AnimatedContent(

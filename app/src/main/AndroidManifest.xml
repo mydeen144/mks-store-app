@@ -39,6 +39,11 @@
             </intent-filter>
         </activity>
 
+        <!-- Google's QR scanner module, downloaded once by Play services -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
+
         <!-- Shares a bill picture with WhatsApp. Only the bills/ cache folder is shared. -->
         <provider
             android:name="androidx.core.content.FileProvider"

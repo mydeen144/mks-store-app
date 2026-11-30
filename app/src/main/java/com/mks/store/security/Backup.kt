@@ -63,14 +63,20 @@ object Backup {
         out.use { it.write(enc) }
     }
 
+    fun looksLikeDatabase(plain: ByteArray): Boolean =
+        plain.size >= SQLITE_HEADER.size && plain.copyOfRange(0, SQLITE_HEADER.size).contentEquals(SQLITE_HEADER)
+
     /** Replaces the database with the backup. Caller must restart the app afterwards. */
     suspend fun restore(app: MksApp, uri: Uri, password: String) = withContext(Dispatchers.IO) {
         val data = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Cannot read file")
         val plain = decrypt(data, password)
-        if (plain.size < SQLITE_HEADER.size || !plain.copyOfRange(0, SQLITE_HEADER.size).contentEquals(SQLITE_HEADER)) {
-            throw IllegalArgumentException("Bad backup")
-        }
+        if (!looksLikeDatabase(plain)) throw IllegalArgumentException("Bad backup")
+        replaceDatabase(app, plain)
+    }
+
+    /** Puts [plain] (a whole database file) in place of the current one. Restart the app afterwards. */
+    suspend fun replaceDatabase(app: MksApp, plain: ByteArray) = withContext(Dispatchers.IO) {
         val dbFile = app.getDatabasePath(AppDatabase.NAME)
         val tmp = File(dbFile.parentFile, "restore.tmp")
         tmp.writeBytes(plain)
@@ -86,7 +92,7 @@ object Backup {
     /** Runs once a day when the app is opened, if a backup place and password were set. */
     suspend fun autoBackup(app: MksApp) {
         val dao = app.db.dao()
-        val uriText = dao.setting("backup_uri") ?: return
+        val uriText = dao.setting("backup_uri")?.takeIf { it.isNotBlank() } ?: return
         val last = dao.setting("last_backup")?.toLongOrNull() ?: 0L
         if (System.currentTimeMillis() - last < 20L * 60 * 60 * 1000) return
         val pwd = app.secure.backupPassword() ?: return
