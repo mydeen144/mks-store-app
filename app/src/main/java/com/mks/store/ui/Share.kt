@@ -82,86 +82,189 @@ object BillImage {
 
     fun render(shop: ShopInfo, bill: Bill, items: List<BillItem>, party: Party?, ta: Boolean, balanceDue: Long? = null): Bitmap {
         fun t(a: String, b: String) = if (ta) a else b
-        val pad = 28f
-        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 24f; color = 0xFF111827.toInt() }
-        val small = Paint(body).apply { textSize = 20f; color = 0xFF5F6B7A.toInt() }
-        val bold = Paint(body).apply { typeface = Typeface.DEFAULT_BOLD }
-        val big = Paint(bold).apply { textSize = 34f }
-        val title = Paint(bold).apply { textSize = 44f; textAlign = Paint.Align.CENTER; letterSpacing = 0.06f }
-        val center = Paint(small).apply { textAlign = Paint.Align.CENTER }
-        val right = Paint(body).apply { textAlign = Paint.Align.RIGHT }
-        val rightBold = Paint(bold).apply { textAlign = Paint.Align.RIGHT }
-        val rightBig = Paint(big).apply { textAlign = Paint.Align.RIGHT }
+        val pad = 32f
+        val right = W - pad
+        val ink = 0xFF111827.toInt()
+        val grey = 0xFF6B7280.toInt()
+        val blue = 0xFF1A73E8.toInt()
+        val amber = 0xFFB45309.toInt()
+        fun paint(size: Float, color: Int = ink, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = size; this.color = color; textAlign = align
+                typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            }
+
+        val shopTitle = paint(40f, ink, true, Paint.Align.CENTER).apply { letterSpacing = 0.08f }
+        val center = paint(21f, grey, align = Paint.Align.CENTER)
+        val label = paint(20f, grey)
+        val labelR = paint(20f, grey, align = Paint.Align.RIGHT)
+        val value = paint(22f, ink, true)
+        val valueR = paint(22f, ink, true, Paint.Align.RIGHT)
+        val head = paint(18f, grey, true).apply { letterSpacing = 0.05f }
+        val headR = paint(18f, grey, true, Paint.Align.RIGHT).apply { letterSpacing = 0.05f }
+        val item = paint(23f, ink)
+        val cell = paint(21f, grey, align = Paint.Align.RIGHT)
+        val cellAmt = paint(23f, ink, true, Paint.Align.RIGHT)
+        val row = paint(22f, ink)
+        val rowR = paint(22f, ink, align = Paint.Align.RIGHT)
+        val hair = Paint().apply { color = 0xFFE5E7EB.toInt(); strokeWidth = 2f }
+        val strong = Paint().apply { color = ink; strokeWidth = 3f }
+
+        // columns: item | qty | rate | amount (numbers right-aligned)
+        val colAmt = right
+        val colRate = right - 128f
+        val colQty = colRate - 104f
+        val itemW = colQty - 112f - pad
 
         val due = if (bill.creditPaise > 0) (balanceDue ?: bill.creditPaise) else 0L
         val qrText = if (due > 0 && Upi.valid(shop.upiId)) Upi.link(shop.upiId, shop.name, due, "Bill ${bill.id}") else null
 
-        // generous height; cropped to what was drawn at the end
-        val h = 400f + 60f * 6 + items.size * 62f + (if (qrText != null) 300f else 0f) + 200f
-        val bmp = Bitmap.createBitmap(W, h.toInt(), Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(W, 1000 + items.size * 120 + (if (qrText != null) 380 else 0), Bitmap.Config.ARGB_8888)
         val c = ACanvas(bmp)
         c.drawColor(0xFFFFFFFF.toInt())
-        var y = 20f
+        // thin brand band at the very top
+        c.drawRect(0f, 0f, W.toFloat(), 8f, Paint().apply { color = blue })
+        var y = 30f
 
-        // awning
-        drawAwning(c, (W - 300f) / 2, y, 300f)
-        y += 82f + 4f
-        c.drawText("MKS STORE".takeIf { shop.name.equals("MKS Store", true) } ?: shop.name.uppercase(), W / 2f, y + 34f, title)
-        y += 52f
-        if (shop.address.isNotBlank()) { c.drawText(ellipsize(shop.address, center, W - 2 * pad), W / 2f, y + 20f, center); y += 28f }
-        if (shop.phone.isNotBlank()) { c.drawText("☎ " + shop.phone, W / 2f, y + 20f, center); y += 28f }
-        y += 14f
-        dashed(c, pad, y, W - pad); y += 24f
-        c.drawText(t("பில் #", "Bill #") + bill.id, pad, y + 22f, bold)
-        c.drawText(Fmt.dateTime(bill.createdAt), W - pad, y + 22f, Paint(small).apply { textAlign = Paint.Align.RIGHT })
+        // ---- shop
+        drawAwning(c, (W - 220f) / 2, y, 220f)
+        y += 60f + 44f
+        c.drawText(if (shop.name.equals("MKS Store", true)) "MKS STORE" else shop.name.uppercase(), W / 2f, y, shopTitle)
+        y += 10f
+        if (shop.address.isNotBlank()) { y += 30f; c.drawText(ellipsize(shop.address, center, W - 2 * pad), W / 2f, y, center) }
+        if (shop.phone.isNotBlank()) { y += 30f; c.drawText(t("போன்: ", "Ph: ") + shop.phone, W / 2f, y, center) }
         y += 30f
-        if (party != null) { c.drawText(t("வாடிக்கையாளர்: ", "Customer: ") + party.name, pad, y + 22f, small); y += 30f }
-        y += 6f
-        dashed(c, pad, y, W - pad); y += 14f
 
-        // items
-        for (i in items) {
-            c.drawText(ellipsize(i.productName, body, W - 2 * pad - 140f), pad, y + 26f, body)
-            c.drawText(Fmt.rupees(i.amountPaise), W - pad, y + 26f, rightBold)
-            val detail = Fmt.qty(i.qty, i.unitType) + " × " + Fmt.rupees(i.sellRatePaise) + Fmt.rateUnit(i.unitType) +
-                if (i.entryMode == EntryMode.AMOUNT) t("  (தொகைக்கு)", "  (by amount)") else ""
-            c.drawText(detail, pad, y + 52f, small)
-            y += 62f
-        }
-        y += 6f
-        dashed(c, pad, y, W - pad); y += 14f
+        // ---- bill title
+        c.drawLine(pad, y, right, y, strong); y += 40f
+        c.drawText(t("பில் / BILL", "BILL / RECEIPT"), W / 2f, y, paint(24f, ink, true, Paint.Align.CENTER).apply { letterSpacing = 0.12f })
+        y += 22f
+        c.drawLine(pad, y, right, y, strong); y += 38f
 
-        fun row(label: String, value: String, p: Paint = body, rp: Paint = right) {
-            c.drawText(label, pad, y + 28f, p); c.drawText(value, W - pad, y + 28f, rp); y += 40f
+        c.drawText(t("பில் எண்", "Bill no."), pad, y, label)
+        c.drawText(t("தேதி", "Date"), right, y, labelR)
+        y += 30f
+        c.drawText("#" + bill.id, pad, y, value)
+        c.drawText(Fmt.date(bill.createdAt) + "  " + Fmt.time(bill.createdAt), right, y, valueR)
+        if (party != null) {
+            y += 38f
+            c.drawText(t("வாடிக்கையாளர்", "Customer"), pad, y, label)
+            y += 30f
+            c.drawText(ellipsize(party.name, value, W - 2 * pad), pad, y, value)
         }
-        if (bill.roundOffPaise != 0L) row(t("Round off", "Round off"), Fmt.rupees(bill.roundOffPaise))
-        c.drawText(t("மொத்தம்", "Total"), pad, y + 34f, big); c.drawText(Fmt.rupees(bill.totalPaise), W - pad, y + 34f, rightBig); y += 50f
-        row(t("கொடுத்தது", "Paid") + if (bill.upiPaise > 0) " (UPI)" else "", Fmt.rupees(bill.receivedPaise))
+        y += 34f
+
+        // ---- items table
+        c.drawLine(pad, y, right, y, hair); y += 30f
+        c.drawText(t("பொருள்", "ITEM"), pad, y, head)
+        c.drawText(t("அளவு", "QTY"), colQty, y, headR)
+        c.drawText(t("விலை", "RATE"), colRate, y, headR)
+        c.drawText(t("தொகை", "AMOUNT"), colAmt, y, headR)
+        y += 16f
+        c.drawLine(pad, y, right, y, hair)
+        for ((n, i) in items.withIndex()) {
+            y += 36f
+            val lines = wrap(i.productName, item, itemW, 2)
+            c.drawText("${n + 1}. " + lines[0], pad, y, item)
+            c.drawText(Fmt.qty(i.qty, i.unitType), colQty, y, cell)
+            c.drawText(Fmt.rupees(i.sellRatePaise) + Fmt.rateUnit(i.unitType).replace("/pc", ""), colRate, y, cell)
+            c.drawText(Fmt.rupees(i.amountPaise), colAmt, y, cellAmt)
+            for (extra in lines.drop(1)) { y += 30f; c.drawText("    $extra", pad, y, item) }
+            if (i.entryMode == EntryMode.AMOUNT) { y += 26f; c.drawText("    " + t("(தொகைக்கு கொடுத்தது)", "(sold by amount)"), pad, y, paint(18f, grey)) }
+            y += 16f
+            c.drawLine(pad, y, right, y, hair)
+        }
+
+        // ---- totals
+        y += 36f
+        c.drawText(t("பொருட்கள்", "Items") + ": ${items.size}", pad, y, row)
+        c.drawText(t("மொத்தம் ", "Subtotal ") + Fmt.rupees(bill.subtotalPaise), right, y, rowR)
+        if (bill.roundOffPaise != 0L) {
+            y += 32f
+            c.drawText("Round off", pad, y, label)
+            c.drawText(Fmt.rupees(bill.roundOffPaise), right, y, rowR)
+        }
+        y += 22f
+        // total band
+        val band = RectF(pad, y, right, y + 70f)
+        c.drawRoundRect(band, 14f, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE8F0FE.toInt() })
+        c.drawText(t("செலுத்த வேண்டியது", "TOTAL"), pad + 20f, y + 46f, paint(26f, blue, true))
+        c.drawText(Fmt.rupees(bill.totalPaise), right - 20f, y + 48f, paint(36f, blue, true, Paint.Align.RIGHT))
+        y += 70f + 40f
+
+        val paidHow = when {
+            bill.receivedPaise == 0L -> ""
+            bill.upiPaise > 0 -> " (UPI)"
+            else -> t(" (ரொக்கம்)", " (Cash)")
+        }
+        c.drawText(t("கொடுத்தது", "Paid") + paidHow, pad, y, row)
+        c.drawText(Fmt.rupees(bill.receivedPaise), right, y, rowR)
+        if (bill.changePaise > 0) {
+            y += 34f
+            c.drawText(t("திருப்பி கொடுத்தது", "Change returned"), pad, y, row)
+            c.drawText(Fmt.rupees(bill.changePaise), right, y, rowR)
+        }
         if (bill.creditPaise > 0) {
-            row(t("பாக்கி", "Balance"), Fmt.rupees(bill.creditPaise), bold, Paint(rightBold).apply { color = 0xFFB45309.toInt() })
-            if (balanceDue != null && balanceDue != bill.creditPaise) row(t("மொத்த பாக்கி", "Total due"), Fmt.rupees(balanceDue), bold, rightBold)
-        } else if (bill.changePaise > 0) row(t("திருப்பி கொடுத்தது", "Change"), Fmt.rupees(bill.changePaise))
+            y += 38f
+            c.drawText(t("இந்த பில் பாக்கி", "Balance on this bill"), pad, y, paint(23f, amber, true))
+            c.drawText(Fmt.rupees(bill.creditPaise), right, y, paint(25f, amber, true, Paint.Align.RIGHT))
+            if (balanceDue != null && balanceDue != bill.creditPaise) {
+                y += 34f
+                c.drawText(t("மொத்த பாக்கி (பழையதும் சேர்த்து)", "Total due (with old balance)"), pad, y, paint(22f, amber))
+                c.drawText(Fmt.rupees(balanceDue), right, y, paint(23f, amber, true, Paint.Align.RIGHT))
+            }
+        }
+        y += 28f
 
+        // ---- pay QR for what is due
         if (qrText != null) {
-            y += 10f
+            c.drawLine(pad, y, right, y, hair); y += 26f
             val m = qrMatrix(qrText)
-            val size = 230f
+            val size = 250f
             val x0 = (W - size) / 2
-            val cell = size / m.width
+            val q = size / m.width
             val black = Paint().apply { color = 0xFF000000.toInt() }
             for (yy in 0 until m.height) for (xx in 0 until m.width) if (m[xx, yy]) {
-                c.drawRect(x0 + xx * cell, y + yy * cell, x0 + (xx + 1) * cell + 0.5f, y + (yy + 1) * cell + 0.5f, black)
+                c.drawRect(x0 + xx * q, y + yy * q, x0 + (xx + 1) * q + 0.5f, y + (yy + 1) * q + 0.5f, black)
             }
-            y += size + 8f
-            c.drawText(t("GPay / PhonePe-ல scan பண்ணி ", "Scan with GPay / PhonePe to pay ") + Fmt.rupees(due), W / 2f, y + 22f, center)
-            y += 52f
+            y += size + 32f
+            c.drawText(t("GPay / PhonePe-ல scan பண்ணி ", "Scan with GPay / PhonePe to pay ") + Fmt.rupees(due), W / 2f, y, paint(21f, ink, true, Paint.Align.CENTER))
+            y += 28f
+            c.drawText("UPI: " + shop.upiId, W / 2f, y, center)
+            y += 20f
         }
-        y += 10f
-        c.drawText(t("நன்றி! மீண்டும் வருக", "Thank you! Visit again"), W / 2f, y + 26f, Paint(center).apply { textSize = 22f; color = 0xFF1A73E8.toInt(); typeface = Typeface.DEFAULT_BOLD })
-        y += 50f
+
+        // ---- footer
+        y += 20f
+        c.drawLine(pad, y, right, y, strong); y += 42f
+        c.drawText(t("நன்றி! மீண்டும் வருக", "Thank you! Please visit again"), W / 2f, y, paint(24f, blue, true, Paint.Align.CENTER))
+        y += 30f
+        c.drawText(t("இது கணினி பில், கையொப்பம் தேவையில்லை", "Computer generated bill"), W / 2f, y, paint(17f, grey, align = Paint.Align.CENTER))
+        y += 30f
+
         val out = Bitmap.createBitmap(bmp, 0, 0, W, minOf(y.toInt(), bmp.height))
         if (out !== bmp) bmp.recycle()
         return out
+    }
+
+    /** Breaks a name into at most [maxLines] lines that fit [width]; the last line gets "…" if needed. */
+    private fun wrap(text: String, p: Paint, width: Float, maxLines: Int): List<String> {
+        if (p.measureText(text) <= width) return listOf(text)
+        val words = text.split(' ')
+        val lines = ArrayList<String>()
+        var cur = ""
+        for (w in words) {
+            val next = if (cur.isEmpty()) w else "$cur $w"
+            if (p.measureText(next) <= width || cur.isEmpty()) cur = next
+            else { lines.add(cur); cur = w }
+        }
+        if (cur.isNotEmpty()) lines.add(cur)
+        if (lines.size > maxLines) {
+            val keep = lines.take(maxLines - 1).toMutableList()
+            keep.add(lines.drop(maxLines - 1).joinToString(" "))
+            return keep.map { ellipsize(it, p, width) }
+        }
+        return lines.map { ellipsize(it, p, width) }
     }
 
     private fun ellipsize(s: String, p: Paint, w: Float): String = TextUtils.ellipsize(s, android.text.TextPaint(p), w, TextUtils.TruncateAt.END).toString()
