@@ -15,6 +15,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -296,7 +299,7 @@ fun BillActions(app: com.mks.store.MksApp, s: AppSettings, billId: Long, modifie
                     }
                 }
             },
-            icon = androidx.compose.material.icons.Icons.AutoMirrored.Filled.Send,
+            icon = Icons.AutoMirrored.Filled.Send,
             color = mk.successBg, textColor = mk.successText, height = 52.dp, fontSize = 15, modifier = Modifier.weight(1f)
         )
         PillButton(
@@ -309,7 +312,7 @@ fun BillActions(app: com.mks.store.MksApp, s: AppSettings, billId: Long, modifie
                     }
                 }
             },
-            icon = androidx.compose.material.icons.Icons.Filled.Print,
+            icon = Icons.Filled.Print,
             color = mk.card2, textColor = mk.text, height = 52.dp, fontSize = 15, modifier = Modifier.weight(1f)
         )
     }
