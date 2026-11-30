@@ -3,6 +3,7 @@ package com.mks.store.ui.screens
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -191,9 +192,13 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     var aliases by remember { mutableStateOf("") }
     var unit by remember { mutableStateOf(UnitType.WEIGHT) }
     var cost by remember { mutableStateOf("") }
-    var marginMode by remember { mutableStateOf(0) } // 0 = %, 1 = ₹ per unit, 2 = selling price
-    val marginPercent = marginMode == 0
-    var margin by remember { mutableStateOf(if (id == null) "10" else "") }
+    var marginMode by remember { mutableStateOf(if (id == null) 2 else 0) } // 0 = %, 1 = ₹ per unit, 2 = selling price
+    var margin by remember { mutableStateOf("") }
+    var more by remember { mutableStateOf(false) }
+    // what the voice heard, shown so a wrong hearing is seen at once
+    var heardText by remember { mutableStateOf("") }
+    var lotCostTotal by remember { mutableStateOf<Long?>(null) }
+    var lotSellTotal by remember { mutableStateOf<Long?>(null) }
     var minStock by remember { mutableStateOf("") }
     var stock by remember { mutableStateOf("") }
     var daily by remember { mutableStateOf(false) }
@@ -211,6 +216,9 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     // "கத்திரிக்காய் நம்ம இரண்டரைக் கிலோ 250 ரூபாய், 300 ரூபாய்க்கு விற்கணும்"
     val listen = rememberVoice { heard ->
         val h = bestHeard(heard, emptyList()) ?: return@rememberVoice
+        heardText = h.text
+        lotCostTotal = if (h.qty > 0 && !h.costIsPerUnit) h.cost else null
+        lotSellTotal = if (h.qty > 0 && !h.sellIsPerUnit) h.sell else null
         if (h.name.isNotBlank()) {
             val tamil = h.name.any { it in '\u0B80'..'\u0BFF' }
             if (tamil || h.nameKnown) nameTa = h.name else nameEn = h.name
@@ -229,7 +237,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     val missing: Slot? = when {
         nameTa.isBlank() && nameEn.isBlank() -> Slot.NAME
         Parse.money(cost) == null -> Slot.COST
-        id == null && marginMode != 2 && lotQty > 0 -> Slot.SELL
+        id == null && marginMode == 2 && margin.isBlank() && lotQty > 0 -> Slot.SELL
         else -> null
     }
     val listenSlot = rememberVoice { alts ->
@@ -243,11 +251,12 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             Slot.COST -> {
                 val a = alts.firstNotNullOfOrNull { VoiceParser.priceAnswerFull(it, lotQty, unit) } ?: return@rememberVoice
                 cost = Fmt.moneyInput(a.perUnit); unit = a.unitType
-                if (a.qty > 0) lotQty = a.qty
+                if (a.qty > 0) { lotQty = a.qty; lotCostTotal = a.total }
             }
             Slot.SELL -> {
                 val a = alts.firstNotNullOfOrNull { VoiceParser.priceAnswerFull(it, lotQty, unit) } ?: return@rememberVoice
                 marginMode = 2; margin = Fmt.moneyInput(a.perUnit)
+                if (a.qty > 0) lotSellTotal = a.total
             }
             null -> {}
         }
@@ -275,9 +284,13 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     }
 
     val costP = Parse.money(cost)
-    val marginV: Long? = when (marginMode) {
-        0 -> Parse.percentBp(margin)
-        1 -> Parse.money(margin)
+    // selling price left empty = normal 10% margin
+    val defaultMargin = marginMode == 2 && margin.isBlank()
+    val marginPercent = marginMode == 0 || defaultMargin
+    val marginV: Long? = when {
+        defaultMargin -> 1000L
+        marginMode == 0 -> Parse.percentBp(margin)
+        marginMode == 1 -> Parse.money(margin)
         else -> {
             val sp = Parse.money(margin)
             if (sp != null && costP != null && sp >= costP) sp - costP else null
@@ -331,66 +344,113 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             if (id != null) IconBtn(Icons.Filled.Delete, t("நீக்கு", "Delete"), { confirmDelete = true }, tint = mk.dangerText)
         }
         if (!loaded) return@Column
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            MkCard(Modifier.fillMaxWidth(), color = mk.primary, shape = RoundedCornerShape(24.dp), onClick = { listen() }) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // 1. Speak
+            MkCard(Modifier.fillMaxWidth(), color = mk.primary, shape = RoundedCornerShape(28.dp), onClick = { listen() }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(mk.onPrimary), contentAlignment = Alignment.Center) {
-                        androidx.compose.material3.Icon(Icons.Filled.Mic, contentDescription = null, tint = mk.primary, modifier = Modifier.size(28.dp))
+                    Box(Modifier.size(60.dp).clip(androidx.compose.foundation.shape.CircleShape).background(mk.onPrimary), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.Icon(Icons.Filled.Mic, contentDescription = null, tint = mk.primary, modifier = Modifier.size(32.dp))
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(t("தட்டி பேசுங்க", "Tap and speak"), color = mk.onPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text(t("எப்படி வேணும்னாலும் சொல்லலாம்: \"கத்திரிக்காய் இரண்டரை கிலோ 250, 300-க்கு விக்கணும்\"", "Say it any way: \"brinjal 2.5 kg 250, sell for 300\""), color = mk.onPrimary, fontSize = 13.sp)
+                        Text(t("தட்டி பேசுங்க", "Tap and speak"), color = mk.onPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text(t("\"கத்திரிக்காய் 2.5 கிலோ 250 ரூபா, 300-க்கு விக்கணும்\"", "\"brinjal 2.5 kg 250, sell for 300\""), color = mk.onPrimary, fontSize = 13.sp)
                     }
                 }
             }
-            if (missing != null && (nameTa.isNotBlank() || nameEn.isNotBlank() || Parse.money(cost) != null)) {
-                PillButton(
-                    slotQuestion(t, missing, lotQty, unit), onClick = { listenSlot() }, icon = Icons.Filled.Mic,
-                    color = mk.primaryBg, textColor = mk.primary, modifier = Modifier.fillMaxWidth(), fontSize = 15
-                )
+
+            // 2. What was understood
+            if (heardText.isNotBlank()) {
+                MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+                    Text("🗣 \"" + heardText + "\"", color = mk.sub, fontSize = 14.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(nameTa.ifBlank { nameEn.ifBlank { "—" } }, color = mk.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    val q = lotQty
+                    Row {
+                        Text(t("வாங்கினது", "Bought"), color = mk.sub, fontSize = 16.sp, modifier = Modifier.width(90.dp))
+                        Text(
+                            when {
+                                costP == null -> "—"
+                                q > 0 && lotCostTotal != null -> Fmt.qty(q, unit) + " = " + Fmt.rupees(lotCostTotal!!) + "  →  " + Fmt.rupees(costP) + "/" + unitLabel
+                                else -> Fmt.rupees(costP) + "/" + unitLabel
+                            },
+                            color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row {
+                        Text(t("விக்கிறது", "Sells at"), color = mk.sub, fontSize = 16.sp, modifier = Modifier.width(90.dp))
+                        Text(
+                            when {
+                                sell == null -> "—"
+                                q > 0 && lotSellTotal != null -> Fmt.qty(q, unit) + " = " + Fmt.rupees(lotSellTotal!!) + "  →  " + Fmt.rupees(sell) + "/" + unitLabel
+                                defaultMargin -> Fmt.rupees(sell) + "/" + unitLabel + t(" (10% லாபம்)", " (10% margin)")
+                                else -> Fmt.rupees(sell) + "/" + unitLabel
+                            },
+                            color = mk.successText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (sell != null) {
+                        val pv = amountPreview(sell, unit, s.gramStep)
+                        if (pv.isNotEmpty()) Text(pv, color = mk.sub, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    if (missing != null) {
+                        Spacer(Modifier.height(10.dp))
+                        PillButton(
+                            slotQuestion(t, missing, lotQty, unit), onClick = { listenSlot() }, icon = Icons.Filled.Mic,
+                            color = mk.primaryBg, textColor = mk.primary, modifier = Modifier.fillMaxWidth(), height = 48.dp, fontSize = 15
+                        )
+                    }
+                }
             }
-            MkField(nameTa, { nameTa = it }, t("தமிழ் பெயர் (கடலைப்பருப்பு)", "Tamil name"))
-            MkField(nameEn, { nameEn = it }, t("English பெயர் (Chana dal)", "English name"))
-            MkField(aliases, { aliases = it }, t("வேறு பெயர்கள், comma போட்டு (kadalai paruppu, பருப்பு)", "Other names, comma separated"), singleLine = false)
-            Label(t("வகை", "Group"))
-            com.mks.store.ui.CategoryChips(category.takeIf { it.isNotEmpty() } ?: "", { category = it ?: "" })
-            Label(t("எப்படி விக்கிறீங்க?", "Sold by"))
-            Segmented(listOf(t("எடை (kg)", "Weight (kg)"), t("லிட்டர்", "Litre"), t("எண்ணிக்கை", "Pieces")),
+
+            // 3. The few fields that matter
+            MkField(nameTa, { nameTa = it }, t("பெயர்", "Name"))
+            Segmented(listOf(t("கிலோ", "Kilo"), t("லிட்டர்", "Litre"), t("எண்ணிக்கை", "Pieces")),
                 when (unit) { UnitType.WEIGHT -> 0; UnitType.VOLUME -> 1; else -> 2 },
                 { unit = listOf(UnitType.WEIGHT, UnitType.VOLUME, UnitType.PIECE)[it] })
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MkField(cost, { cost = it }, t("வாங்கின விலை /$unitLabel", "Cost /$unitLabel"), keyboard = KeyboardType.Decimal, suffix = "₹", modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                ChipBtn(t("மொத்த விலை", "Lot price")) { lotDialog = true }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MkField(cost, { cost = it; lotCostTotal = null }, t("வாங்கின விலை", "Bought at"), keyboard = KeyboardType.Decimal, suffix = "₹/$unitLabel", modifier = Modifier.weight(1f))
+                MkField(
+                    margin, { margin = it; lotSellTotal = null },
+                    when (marginMode) {
+                        0 -> t("லாபம்", "Margin")
+                        1 -> t("லாபம் ₹", "Margin ₹")
+                        else -> t("விக்கிற விலை", "Sell at")
+                    },
+                    keyboard = KeyboardType.Decimal,
+                    suffix = if (marginMode == 0) "%" else "₹/$unitLabel",
+                    modifier = Modifier.weight(1f)
+                )
             }
-            Label(t("லாபம் எப்படி?", "Margin type"))
-            Segmented(listOf(t("% லாபம்", "% Margin"), t("₹ லாபம்", "₹ Margin"), t("விக்கிற விலை", "Sell price")), marginMode, { marginMode = it; margin = "" })
-            MkField(
-                margin, { margin = it },
-                when (marginMode) {
-                    0 -> t("லாபம் %", "Margin %")
-                    1 -> t("லாபம் ₹ /$unitLabel", "Margin ₹ /$unitLabel")
-                    else -> t("விக்கிற விலை /$unitLabel", "Selling price /$unitLabel")
-                },
-                keyboard = KeyboardType.Decimal, suffix = if (marginMode == 0) "%" else "₹"
+            if (heardText.isBlank() && sell != null) {
+                Text(
+                    t("விக்கிறது ", "Sells at ") + Fmt.rupees(sell) + "/" + unitLabel + (if (defaultMargin) t(" (10% லாபம்)", " (10% margin)") else "") +
+                        amountPreview(sell, unit, s.gramStep).let { if (it.isEmpty()) "" else "\n" + it },
+                    color = mk.sub, fontSize = 14.sp
+                )
+            }
+
+            // 4. Everything else, out of the way
+            Text(
+                if (more) t("▲ குறைவா காட்டு", "▲ Show less") else t("▼ மேலும் விவரம்", "▼ More details"),
+                color = mk.primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable { more = !more }.padding(vertical = 6.dp)
             )
-            MkCard(Modifier.fillMaxWidth(), color = mk.primaryBg, shape = RoundedCornerShape(20.dp)) {
-                Label(t("விக்கிற விலை", "Selling price"))
-                Text(if (sell != null) Fmt.rupees(sell) + " / $unitLabel" else "—", color = mk.primary, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                if (sell != null) {
-                    val pv = amountPreview(sell, unit, s.gramStep)
-                    if (pv.isNotEmpty()) Text(pv, color = mk.text, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+            if (more) {
+                MkField(nameEn, { nameEn = it }, t("English பெயர்", "English name"))
+                MkField(aliases, { aliases = it }, t("வேறு பெயர்கள் (comma போட்டு)", "Other names, comma separated"), singleLine = false)
+                Label(t("வகை", "Group"))
+                com.mks.store.ui.CategoryChips(category.takeIf { it.isNotEmpty() } ?: "", { category = it ?: "" })
+                Label(t("லாபம் எப்படி போடணும்?", "Set margin as"))
+                Segmented(listOf(t("% லாபம்", "% Margin"), t("₹ லாபம்", "₹ Margin"), t("விக்கிற விலை", "Sell price")), marginMode, { marginMode = it; margin = "" })
+                ChipBtn(t("மொத்த விலையில இருந்து கணக்கு", "Work out from lot price")) { lotDialog = true }
+                MkField(minStock, { minStock = it }, t("இதுக்கு கீழே போனா alert ($unitLabel)", "Low stock alert at ($unitLabel)"), keyboard = KeyboardType.Decimal)
+                MkField(stock, { stock = it }, if (id == null) t("இப்போ இருக்கிற stock ($unitLabel)", "Opening stock ($unitLabel)") else t("உண்மையான stock ($unitLabel)", "Actual stock ($unitLabel)"), keyboard = KeyboardType.Decimal)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(t("தினசரி விலை மாறும்", "Price changes daily"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = daily, onCheckedChange = { daily = it })
                 }
-            }
-            MkField(minStock, { minStock = it }, t("குறைஞ்ச அளவு alert ($unitLabel)", "Low stock alert at ($unitLabel)"), keyboard = KeyboardType.Decimal)
-            MkField(stock, { stock = it }, if (id == null) t("இப்போ இருக்கிற stock ($unitLabel)", "Opening stock ($unitLabel)") else t("உண்மையான stock ($unitLabel) — எண்ணி சரி பண்ண", "Actual stock ($unitLabel) — to correct"), keyboard = KeyboardType.Decimal)
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text(t("தினசரி விலை மாறும்", "Price changes daily"), color = mk.text, fontSize = 16.sp)
-                    Label(t("இன்றைய விலை screen-ல வரும்", "Shows in Today's price"))
-                }
-                Switch(checked = daily, onCheckedChange = { daily = it })
             }
             if (error.isNotEmpty()) Text(error, color = mk.dangerText, fontSize = 15.sp)
             Spacer(Modifier.height(4.dp))

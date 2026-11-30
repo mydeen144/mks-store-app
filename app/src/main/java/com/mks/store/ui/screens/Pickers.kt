@@ -349,6 +349,7 @@ fun QuickProductDialog(
     var margin by remember { mutableStateOf(heard?.marginBp?.let { java.math.BigDecimal.valueOf(it).movePointLeft(2).stripTrailingZeros().toPlainString() } ?: "10") }
     var sellText by remember { mutableStateOf(heard?.sellPerUnit?.let { Fmt.moneyInput(it) } ?: "") }
     var saving by remember { mutableStateOf(false) }
+    var heardText by remember { mutableStateOf(heard?.text ?: "") }
 
     val costP = Parse.money(cost)
     val bp = Parse.percentBp(margin)
@@ -374,6 +375,7 @@ fun QuickProductDialog(
     // Whole sentence: fills whatever it finds
     val listenAll = rememberVoice { alts ->
         val h = bestHeard(alts, emptyList()) ?: return@rememberVoice
+        heardText = h.text
         if (h.name.isNotBlank()) nameTa = h.name
         if (h.nameEn.isNotBlank()) nameEn = h.nameEn
         h.unitType?.let { unit = it }
@@ -412,6 +414,9 @@ fun QuickProductDialog(
 
     MkDialog(onDismiss) {
         DialogTitle(t("புது பொருள் சேர்", "Add new item"))
+        if (heardText.isNotBlank()) {
+            Text("🗣 \"" + heardText + "\"", color = mk.sub, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+        }
         if (missing != null) {
             PillButton(
                 slotQuestion(t, missing, lotQty, unit), onClick = { listenSlot() },

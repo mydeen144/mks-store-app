@@ -346,6 +346,31 @@ class LogicTest {
         assertEquals(1L, r2.qty)
     }
 
+    /** How the owner's sister actually says a supplier bill line. */
+    @Test fun sisterSpeaksNaturally() {
+        val sentences = listOf(
+            "நான் கத்திரிக்காய் 2,5 கிலோ 250 ரூபா விற்க வேண்டியது 300 ரூபாய்க்கு விற்கணும்",
+            "நான் கத்திரிக்காய் 2.5 கிலோ 250 ரூபா விற்க வேண்டியது 300 ரூபாய்க்கு விற்கணும்",
+            "கத்திரிக்காய் 2,5 கிலோ 250 ரூபாய் 300 ரூபாய்க்கு விக்கணும்",
+            "கத்திரிக்காய் இரண்டரை கிலோ 250 300",
+            "கத்திரிக்காய் இரண்டரை கிலோ 250 ரூபா விற்க வேண்டிய விலை 300",
+            "கத்தரிக்காய் 2 1/2 kg 250 ரூபாய் நாம் விக்க வேண்டியது 300 ரூபா",
+            "கத்திரிக்காய் ரெண்டரை கிலோ 250 ரூபாய்க்கு வாங்கிருக்கேன் 300 ரூபாய்க்கு விக்கணும்",
+            "கத்திரிக்காய் இரண்டரை கிலோ இருநூத்தம்பது ரூபாய் முன்னூறு ரூபாய்க்கு விற்கணும்"
+        )
+        for (t in sentences) {
+            val a = VoiceParser.parseItem(t)
+            assertEquals("name: $t", "கத்திரிக்காய்", a.name)
+            assertEquals("qty: $t", 2500L, a.qty)
+            assertEquals("cost: $t", 10000L, a.costPerUnit)
+            assertEquals("sell: $t", 12000L, a.sellPerUnit)
+        }
+        // thousands still work: "1,250 ரூபாய்"
+        val b = VoiceParser.parseItem("அரிசி 25 கிலோ 1,250 ரூபாய் 1,500 ரூபாய்க்கு விக்கணும்")
+        assertEquals(5000L, b.costPerUnit)
+        assertEquals(6000L, b.sellPerUnit)
+    }
+
     @Test fun matchTypos() {
         assertEquals(dal, VoiceParser.match("kadala paruppu", all))
         assertEquals(sugar, VoiceParser.match("sugar", all))

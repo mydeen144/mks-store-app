@@ -134,6 +134,7 @@ object VoiceParser {
         "குடு", "குடுங்க", "வேணும்", "வேண்டும்", "எடு", "எடுங்க", "பண்ணு", "பண்ணுங்க", "பண்ணணும்", "அப்படின்னா",
         "அப்படி", "என்ன", "எவ்வளவு", "மொத்தம்", "மொத்தமா", "விலை", "ரேட்", "ரேட்டு", "லாபம்", "சேர்", "சேர்க்கணும்",
         "ஒரு", "க்கு", "கு", "ன்னு", "னு", "ஓகே", "தான்", "மட்டும்", "இருக்கு", "ஆகும்",
+        "வேண்டியது", "வேண்டிய", "வேணும்னா", "நாம்", "விலைக்கு", "அதை", "அத", "இதை", "சொல்லு", "சொல்லுங்க",
         "ok", "okay", "and", "for", "of", "worth", "give", "me", "please", "the", "a", "add", "rate", "price", "margin", "profit"
     )
 
@@ -179,7 +180,8 @@ object VoiceParser {
     fun tokenize(text: String): List<String> {
         var s = text.lowercase()
             .replace("₹", " ₹ ")
-            .replace(Regex("(\\d),(\\d{3})"), "$1$2")
+            .replace(Regex("(\\d),(\\d{3})(?!\\d)"), "$1$2")
+            .replace(Regex("(\\d),(\\d{1,2})(?!\\d)"), "$1.$2")
             .replace(Regex("(\\d)([^\\d\\s./%])"), "$1 $2")
             .replace(Regex("([^\\d\\s./₹])(\\d)"), "$1 $2")
             .replace(Regex("[,!?;:\"()]"), " ")
@@ -310,14 +312,23 @@ object VoiceParser {
         breakGroup()
 
         // "அரை கிலோ 40": with no ரூபாய் at all, a plain number after the quantity is the price
+        // "இரண்டரை கிலோ 250 300": both are prices (buying, then selling)
         if (nums.none { it.unit == U.RUPEE }) {
             val q = nums.firstOrNull { it.unit != null }
-            if (q != null) nums.firstOrNull { it.unit == null && it.pos > q.end }?.unit = U.RUPEE
+            if (q != null) nums.filter { it.unit == null && it.pos > q.end }.take(2).forEach { it.unit = U.RUPEE }
+        }
+
+        // distance in meaningful words: filler words like "வேண்டிய விலை" in between do not count
+        fun dist(a: Int, b: Int): Int {
+            val lo = minOf(a, b)
+            val hi = maxOf(a, b)
+            if (hi - lo <= 1) return hi - lo
+            return 1 + (lo + 1 until hi).count { tokens[it] !in fillers && unitOf(tokens[it]) == null && tokens[it] != "க்கு" }
         }
 
         // A bare number right next to a selling / buying word is money: "300க்கு விக்கணும்"
         for (nm in nums) {
-            if (nm.unit == null && (sellPos + costPos).any { kotlin.math.abs(it - nm.pos) <= 2 || kotlin.math.abs(it - nm.end) <= 2 }) nm.unit = U.RUPEE
+            if (nm.unit == null && (sellPos + costPos).any { dist(it, nm.pos) <= 2 || dist(it, nm.end) <= 2 }) nm.unit = U.RUPEE
         }
 
         // Which amount is buying and which is selling.
@@ -335,9 +346,9 @@ object VoiceParser {
                 var bestD = 99.0
                 for (m in money) {
                     if (m.role != 0) continue
-                    val d: Double = if (m.pos > mk) (m.pos - mk).toDouble()
+                    val d: Double = if (m.pos > mk) dist(mk, m.pos).toDouble()
                     else {
-                        val gap = (mk - m.end).toDouble()
+                        val gap = dist(m.end, mk).toDouble()
                         if (hasKku(m)) gap - 0.5 else gap + 1.5
                     }
                     if (d <= 3.0 && d < bestD) { bestD = d; best = m }
