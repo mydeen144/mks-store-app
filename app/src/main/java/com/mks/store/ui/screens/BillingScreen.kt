@@ -105,6 +105,9 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     var voiceResults by remember { mutableStateOf<List<VoiceParser.Result>>(emptyList()) }
     var pickParty by remember { mutableStateOf(false) }
     var voiceStarted by remember { mutableStateOf(false) }
+    // null = show the bill; a group name = show that group's items to tap
+    var cat by remember { mutableStateOf<String?>(null) }
+    var newItemName by remember { mutableStateOf<String?>(null) }
 
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
@@ -172,8 +175,31 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
             }
         }
         Spacer(Modifier.height(10.dp))
+        com.mks.store.ui.CategoryChips(
+            cat, { cat = it; query = "" },
+            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            allLabel = t("பில் (${bill.lines.size})", "Bill (${bill.lines.size})")
+        )
 
-        if (query.isNotBlank()) {
+        if (query.isBlank() && cat != null) {
+            // Tap-to-add list for one shelf group
+            val inCat = products.filter { inCategory(it, cat) }
+            LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(inCat, key = { it.id }) { p ->
+                    val rate = sellRateOf(p)
+                    MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = { adding = p }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(displayName(p, t.ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(
+                                if (rate > 0) Fmt.rupees(rate) + Fmt.rateUnit(p.unitType) else t("விலை இல்ல", "No price"),
+                                color = if (rate > 0) mk.sub else mk.warningText, fontSize = 15.sp
+                            )
+                        }
+                    }
+                }
+                if (inCat.isEmpty()) item { EmptyState(t("இந்த வகையில பொருள் இல்ல", "No items in this group"), " ") }
+            }
+        } else if (query.isNotBlank()) {
             val found = VoiceParser.search(query, products)
             LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(found, key = { it.id }) { p ->
@@ -182,7 +208,10 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
                         Label(Fmt.rupees(sellRateOf(p)) + Fmt.rateUnit(p.unitType))
                     }
                 }
-                if (found.isEmpty()) item { EmptyState(t("கிடைக்கல", "Not found"), t("Stock-ல இந்த பொருளை சேருங்க", "Add this item in Stock")) }
+                if (found.isEmpty()) item {
+                    EmptyState(t("கிடைக்கல", "Not found"), t("இந்த பொருள் Stock-ல இல்ல", "This item is not in Stock"))
+                    PillButton(t("\"$query\" புதுசா சேர்", "Add \"$query\" as new"), onClick = { newItemName = query }, modifier = Modifier.fillMaxWidth())
+                }
             }
         } else {
             LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -221,8 +250,16 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         }
     }
 
+    newItemName?.let { n ->
+        QuickProductDialog(app, n, null, s.gramStep, onDismiss = { newItemName = null }) { p, _, _ ->
+            newItemName = null
+            query = ""
+            adding = p
+        }
+    }
+
     if (voiceResults.isNotEmpty()) {
-        VoiceConfirmDialog(voiceResults, products, s.gramStep, onDismiss = { voiceResults = emptyList() }, onLearn = { product, said ->
+        VoiceConfirmDialog(app, voiceResults, products, s.gramStep, onDismiss = { voiceResults = emptyList() }, onLearn = { product, said ->
             // Owner corrected the item: remember what was said, so next time it is found directly
             scope.launch { app.repo.addAlias(product.id, said) }
         }, onAdd = { lines ->
@@ -350,6 +387,7 @@ fun AddItemDialog(p: Product, gramStep: Long, onDismiss: () -> Unit, onAdd: (Car
 
 @Composable
 private fun VoiceConfirmDialog(
+    app: MksApp,
     results: List<VoiceParser.Result>,
     products: List<Product>,
     gramStep: Long,
@@ -364,6 +402,7 @@ private fun VoiceConfirmDialog(
     val choice = remember(results) { results.map { mutableStateOf(0) } }
     val override = remember(results) { results.map { mutableStateOf<Product?>(null) } }
     var picking by remember { mutableStateOf(-1) }
+    var creating by remember { mutableStateOf(-1) }
 
     fun lineFor(i: Int): CartLine? {
         val r = results[i]
@@ -413,6 +452,10 @@ private fun VoiceConfirmDialog(
                             p != null -> Label(t("அளவு புரியல", "Quantity not clear"))
                         }
                     }
+                    if (p == null && r.name.isNotBlank()) {
+                        ChipBtn(t("புதுசா சேர்", "Add new")) { creating = i }
+                        Spacer(Modifier.width(6.dp))
+                    }
                     ChipBtn(t("மாற்று", "Change")) { picking = i }
                 }
                 if (r.kind == VoiceParser.Kind.AMBIGUOUS && p != null && p.unitType != UnitType.PIECE) {
@@ -435,6 +478,14 @@ private fun VoiceConfirmDialog(
                 }
                 onAdd(ok)
             }, enabled = ok.isNotEmpty(), modifier = Modifier.weight(1f))
+        }
+    }
+
+    if (creating >= 0) {
+        val idx = creating
+        QuickProductDialog(app, results[idx].name, null, gramStep, onDismiss = { creating = -1 }) { p, _, _ ->
+            override[idx].value = p
+            creating = -1
         }
     }
 

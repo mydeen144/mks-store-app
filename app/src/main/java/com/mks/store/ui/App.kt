@@ -51,7 +51,7 @@ sealed interface Screen {
     data class Success(val billId: Long, val total: Long, val received: Long, val change: Long, val credit: Long, val partyId: Long?) : Screen
     data class Stock(val lowOnly: Boolean = false) : Screen
     data class ProductEdit(val id: Long?) : Screen
-    data object TodayPrice : Screen
+    data class TodayPrice(val missingOnly: Boolean = false) : Screen
     data object Purchase : Screen
     data object HomeUse : Screen
     data object Credit : Screen
@@ -144,6 +144,13 @@ private fun MainNav(app: MksApp, s: AppSettings) {
 
     BackHandler(enabled = stack.size > 1) { nav.back() }
 
+    // First run (and after an update that adds items): put in the default shop items
+    LaunchedEffect(Unit) {
+        if (app.db.dao().setting("seed_v1") == null) {
+            app.repo.seedDefaults(com.mks.store.domain.Catalog.products())
+            app.repo.put("seed_v1", "1")
+        }
+    }
     LaunchedEffect(Unit) { Backup.autoBackup(app) }
     LaunchedEffect(Unit) { UpdateState.available = com.mks.store.security.Updater.check(app) }
 
@@ -161,7 +168,7 @@ private fun MainNav(app: MksApp, s: AppSettings) {
             is Screen.Success -> SuccessScreen(app, s, nav, screen)
             is Screen.Stock -> StockScreen(app, nav, screen.lowOnly)
             is Screen.ProductEdit -> ProductEditScreen(app, s, nav, screen.id)
-            Screen.TodayPrice -> TodayPriceScreen(app, s, nav)
+            is Screen.TodayPrice -> TodayPriceScreen(app, s, nav, screen.missingOnly)
             Screen.Purchase -> PurchaseScreen(app, s, nav)
             Screen.HomeUse -> HomeUseScreen(app, s, nav)
             Screen.Credit -> CreditScreen(app, nav)

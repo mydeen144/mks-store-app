@@ -88,16 +88,19 @@ fun StockScreen(app: MksApp, nav: Nav, lowOnly: Boolean) {
     val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
     var filter by remember { mutableStateOf(if (lowOnly) 1 else 0) }
     var q by remember { mutableStateOf("") }
+    var cat by remember { mutableStateOf<String?>(null) }
 
     val shown = products
         .filter {
             when (filter) {
                 1 -> it.minStock > 0 && it.currentStock <= it.minStock
-                2 -> it.isDaily
+                2 -> it.costPaise == 0L
+                3 -> it.isDaily
                 else -> true
             }
         }
-        .let { if (q.isBlank()) it else VoiceParser.search(q, it, 200) }
+        .filter { inCategory(it, cat) }
+        .let { if (q.isBlank()) it else VoiceParser.search(q, it, 300) }
 
     Column(Modifier.fillMaxSize()) {
         Header("Stock") {
@@ -107,11 +110,13 @@ fun StockScreen(app: MksApp, nav: Nav, lowOnly: Boolean) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MiniAction(t("சரக்கு வாங்கினது", "Purchase"), Modifier.weight(1f), mk.primary, mk.onPrimary) { nav.go(Screen.Purchase) }
-                    MiniAction(t("இன்றைய விலை", "Today's price"), Modifier.weight(1f), mk.card, mk.text) { nav.go(Screen.TodayPrice) }
+                    MiniAction(t("இன்றைய விலை", "Today's price"), Modifier.weight(1f), mk.card, mk.text) { nav.go(Screen.TodayPrice()) }
                     MiniAction(t("வீட்டுக்கு", "Home use"), Modifier.weight(1f), mk.card, mk.text) { nav.go(Screen.HomeUse) }
                 }
                 Spacer(Modifier.height(10.dp))
-                Segmented(listOf(t("எல்லாம்", "All"), t("வாங்கணும்", "To buy"), t("தினசரி", "Daily")), filter, { filter = it })
+                Segmented(listOf(t("எல்லாம்", "All"), t("குறைவு", "Low"), t("விலை இல்ல", "No price"), t("தினசரி", "Daily")), filter, { filter = it })
+                Spacer(Modifier.height(10.dp))
+                com.mks.store.ui.CategoryChips(cat, { cat = it })
                 Spacer(Modifier.height(10.dp))
                 MkField(q, { q = it }, t("தேடு", "Search"))
                 Spacer(Modifier.height(4.dp))
@@ -195,6 +200,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     var error by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
     var lotDialog by remember { mutableStateOf(false) }
+    var category by remember { mutableStateOf("") }
 
     val factor = if (unit == UnitType.PIECE) 1L else 1000L
 
@@ -262,6 +268,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 minStock = if (p.minStock == 0L) "" else java.math.BigDecimal.valueOf(p.minStock).divide(java.math.BigDecimal.valueOf(f)).stripTrailingZeros().toPlainString()
                 stock = java.math.BigDecimal.valueOf(p.currentStock).divide(java.math.BigDecimal.valueOf(f)).stripTrailingZeros().toPlainString()
                 daily = p.isDaily
+                category = p.category
             }
             loaded = true
         }
@@ -306,7 +313,8 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             aliases = aliases.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(","),
             unitType = unit, costPaise = costP,
             marginType = if (marginPercent) MarginType.PERCENT else MarginType.FIXED, marginValue = marginV,
-            minStock = minV, currentStock = base?.currentStock ?: 0L, isDaily = daily, isActive = true
+            minStock = minV, currentStock = base?.currentStock ?: 0L, isDaily = daily, isActive = true,
+            category = category
         )
         scope.launch {
             try {
@@ -345,6 +353,8 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             MkField(nameTa, { nameTa = it }, t("தமிழ் பெயர் (கடலைப்பருப்பு)", "Tamil name"))
             MkField(nameEn, { nameEn = it }, t("English பெயர் (Chana dal)", "English name"))
             MkField(aliases, { aliases = it }, t("வேறு பெயர்கள், comma போட்டு (kadalai paruppu, பருப்பு)", "Other names, comma separated"), singleLine = false)
+            Label(t("வகை", "Group"))
+            com.mks.store.ui.CategoryChips(category.takeIf { it.isNotEmpty() } ?: "", { category = it ?: "" })
             Label(t("எப்படி விக்கிறீங்க?", "Sold by"))
             Segmented(listOf(t("எடை (kg)", "Weight (kg)"), t("லிட்டர்", "Litre"), t("எண்ணிக்கை", "Pieces")),
                 when (unit) { UnitType.WEIGHT -> 0; UnitType.VOLUME -> 1; else -> 2 },
@@ -417,13 +427,14 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
 // ---------------------------------------------------------------- Today's price
 
 @Composable
-fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav) {
+fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean = false) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
-    var showAll by remember { mutableStateOf(false) }
+    // 0 = daily items, 1 = items with no price yet, 2 = all
+    var mode by remember { mutableStateOf(if (missingOnly) 1 else 0) }
     val edits = remember { mutableStateMapOf<Long, String>() }
     // productId -> selling price per unit, when the owner gave one
     val sellEdits = remember { mutableStateMapOf<Long, Long>() }
@@ -449,7 +460,7 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav) {
                     val c = if (cost > 0) cost else p.costPaise
                     edits[p.id] = Fmt.moneyInput(c)
                     if (sellU != null && sellU >= c) sellEdits[p.id] = sellU
-                    if (!p.isDaily) showAll = true
+                    if (mode == 0 && !p.isDaily) mode = 2
                     Toast.makeText(
                         ctx,
                         displayName(p, t.ta) + " → " + Fmt.rupees(c) + Fmt.rateUnit(p.unitType) + (sellU?.let { t(" · விற்பனை ", " · sell ") + Fmt.rupees(it) } ?: ""),
@@ -463,7 +474,11 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav) {
         if (!done) Toast.makeText(ctx, t("புரியல. உதா: \"கத்திரிக்காய் 2.5 கிலோ 100 ரூபா\"", "Didn't get it. e.g. \"brinjal 2.5 kg 100 rupees\""), Toast.LENGTH_LONG).show()
     }
 
-    val list = if (showAll) products else products.filter { it.isDaily }
+    val list = when (mode) {
+        0 -> products.filter { it.isDaily }
+        1 -> products.filter { it.costPaise == 0L || edits.containsKey(it.id) }
+        else -> products
+    }
     val changes = edits.mapNotNull { (id, txt) ->
         val v = Parse.money(txt) ?: return@mapNotNull null
         val p = products.firstOrNull { it.id == id } ?: return@mapNotNull null
@@ -474,13 +489,20 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav) {
         Header(t("இன்றைய விலை", "Today's price"), onBack = { nav.back() }, subtitle = t("வாங்கின விலை மட்டும் மாத்துங்க", "Change cost price only")) {
             IconBtn(Icons.Filled.Mic, t("பேசு", "Speak"), { listen() }, tint = mk.onPrimary, bg = mk.primary)
         }
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(t("எல்லா பொருளும் காட்டு", "Show all items"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-            Switch(checked = showAll, onCheckedChange = { showAll = it })
-        }
+        Segmented(
+            listOf(t("தினசரி", "Daily"), t("விலை போடணும்", "Needs price"), t("எல்லாம்", "All")), mode, { mode = it },
+            Modifier.padding(horizontal = 16.dp)
+        )
+        if (mode == 1) {
+            Text(
+                t("Mic தட்டி சொல்லுங்க: \"சர்க்கரை கிலோ 42 ரூபாய், 46-க்கு விக்கணும்\"", "Tap mic and say: \"sugar kilo 42 rupees, sell 46\""),
+                color = mk.sub, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+        } else Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (list.isEmpty()) item {
-                EmptyState(t("தினசரி பொருள் இல்ல", "No daily items"), t("பொருள் edit-ல \"தினசரி விலை மாறும்\" on பண்ணுங்க", "Turn on \"Price changes daily\" in an item"))
+                if (mode == 1) EmptyState(t("எல்லா பொருளுக்கும் விலை இருக்கு", "Every item has a price"), " ")
+                else EmptyState(t("தினசரி பொருள் இல்ல", "No daily items"), t("பொருள் edit-ல \"தினசரி விலை மாறும்\" on பண்ணுங்க", "Turn on \"Price changes daily\" in an item"))
             }
             items(list, key = { it.id }) { p ->
                 val txt = edits[p.id] ?: Fmt.moneyInput(p.costPaise)
@@ -762,4 +784,11 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav) {
         )
     }
     if (pick) ProductPickerDialog(app, onPick = { product = it; pick = false; qty = "" }, onDismiss = { pick = false })
+}
+
+/** null = every item, "" = items outside the default groups, else that group. */
+fun inCategory(p: Product, cat: String?): Boolean = when (cat) {
+    null -> true
+    "" -> p.category !in com.mks.store.domain.Catalog.categories
+    else -> p.category == cat
 }

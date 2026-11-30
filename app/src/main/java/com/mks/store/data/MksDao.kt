@@ -26,8 +26,14 @@ interface MksDao {
     @Insert
     suspend fun insertProduct(p: Product): Long
 
+    @Query("SELECT nameTa FROM products")
+    suspend fun allNamesTa(): List<String>
+
     @Update
     suspend fun updateProduct(p: Product)
+
+    @Query("SELECT COUNT(*) FROM products WHERE isActive = 1 AND costPaise = 0")
+    fun observeMissingPriceCount(): Flow<Int>
 
     @Query("UPDATE products SET currentStock = currentStock + :delta, updatedAt = :now WHERE id = :id")
     suspend fun addStock(id: Long, delta: Long, now: Long)

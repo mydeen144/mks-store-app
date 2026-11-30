@@ -304,6 +304,48 @@ class LogicTest {
         assertNull(com.mks.store.security.Updater.parseRelease("{\"tag_name\": \"v1\"}"))
     }
 
+    private val shop by lazy { com.mks.store.domain.Catalog.products().mapIndexed { i, p -> p.copy(id = i + 1L) } }
+    private fun item(ta: String) = shop.first { it.nameTa == ta }
+
+    @Test fun catalogIsSane() {
+        val names = shop.map { it.nameTa }
+        assertEquals(names.size, names.toSet().size)
+        assertEquals(true, shop.size >= 150)
+        assertEquals(2500L, item("ஆவின் பால் ₹25").costPaise)
+        assertEquals(1000L, item("தயிர் ₹10").costPaise)
+        assertEquals(0L, item("கத்திரிக்காய்").costPaise)
+    }
+
+    @Test fun milkPacketPickedByPrice() {
+        val r = VoiceParser.parse("ஆவின் 25 ரெண்டு", shop)
+        assertEquals("ஆவின் பால் ₹25", r.product?.nameTa)
+        assertEquals(VoiceParser.Kind.QTY, r.kind)
+        assertEquals(2L, r.qty)
+        val r2 = VoiceParser.parse("ஆரோக்யா பால் 43", shop)
+        assertEquals("ஆரோக்யா பால் ₹43", r2.product?.nameTa)
+        assertEquals(1L, r2.qty)
+        val r3 = VoiceParser.parse("ஆவின் பால் 23 ரூபாய் மூணு பாக்கெட்", shop)
+        assertEquals("ஆவின் பால் ₹23", r3.product?.nameTa)
+        assertEquals(3L, r3.qty)
+        val r4 = VoiceParser.parse("பால் 10 ரெண்டு", shop)
+        assertEquals("பால் ₹10", r4.product?.nameTa)
+        assertEquals(2L, r4.qty)
+    }
+
+    @Test fun ownerSentenceWithCatalog() {
+        val h = VoiceParser.understand("கத்தரிக்காய் 2 1/2 kg 250 ரூபாய் நாம் விக்க வேண்டியது 300 ரூபா", shop)
+        assertEquals("கத்திரிக்காய்", h.product?.nameTa)
+        assertEquals(2500L, h.qty)
+        assertEquals(10000L, h.costPerUnit)
+        assertEquals(12000L, h.sellPerUnit)
+        val r = VoiceParser.parse("அரைக் கிலோ தக்காளி", shop)
+        assertEquals("தக்காளி", r.product?.nameTa)
+        assertEquals(500L, r.qty)
+        val r2 = VoiceParser.parse("தயிர் பாக்கெட் ஒன்னு", shop)
+        assertEquals("தயிர் ₹10", r2.product?.nameTa)
+        assertEquals(1L, r2.qty)
+    }
+
     @Test fun matchTypos() {
         assertEquals(dal, VoiceParser.match("kadala paruppu", all))
         assertEquals(sugar, VoiceParser.match("sugar", all))

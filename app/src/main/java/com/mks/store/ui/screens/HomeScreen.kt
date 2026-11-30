@@ -81,6 +81,7 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val payable by rememberFlow(initial = 0L) { dao.observeOutstanding(PartyType.SUPPLIER) }
     val payCount by rememberFlow(initial = 0) { dao.observeOutstandingCount(PartyType.SUPPLIER) }
     val low by rememberFlow(initial = emptyList<Product>()) { dao.observeLowStock() }
+    val noPrice by rememberFlow(initial = 0) { dao.observeMissingPriceCount() }
 
     val profit = margin + roundOff - homeUse
     val cashIn = cashSales + collected
@@ -146,10 +147,27 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 }
             }
 
+            if (noPrice > 0) {
+                Spacer(Modifier.height(10.dp))
+                MkCard(Modifier.fillMaxWidth().riseIn(240), onClick = { nav.go(Screen.TodayPrice(missingOnly = true)) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(mk.primaryBg), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.LocalOffer, contentDescription = null, tint = mk.primary)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(t("$noPrice பொருளுக்கு விலை போடணும்", "$noPrice items need a price"), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(t("தட்டி, voice-ல விலை சொல்லுங்க", "Tap and say the prices"), color = mk.sub, fontSize = 14.sp)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = mk.sub)
+                    }
+                }
+            }
+
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickAction(Icons.Filled.ShoppingCart, t("சரக்கு வாங்கினது", "Purchase"), Modifier.weight(1f)) { nav.go(Screen.Purchase) }
-                QuickAction(Icons.Filled.LocalOffer, t("இன்றைய விலை", "Today's price"), Modifier.weight(1f)) { nav.go(Screen.TodayPrice) }
+                QuickAction(Icons.Filled.LocalOffer, t("இன்றைய விலை", "Today's price"), Modifier.weight(1f)) { nav.go(Screen.TodayPrice()) }
                 QuickAction(Icons.Filled.Kitchen, t("வீட்டுக்கு", "Home use"), Modifier.weight(1f)) { nav.go(Screen.HomeUse) }
             }
 

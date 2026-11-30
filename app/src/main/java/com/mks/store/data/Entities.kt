@@ -1,5 +1,6 @@
 package com.mks.store.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
@@ -75,7 +76,10 @@ data class Product(
     val currentStock: Long = 0,
     val isDaily: Boolean = false,
     val isActive: Boolean = true,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    /** shelf group, e.g. "காய்கறி"; "" for items the owner added without one */
+    @ColumnInfo(defaultValue = "")
+    val category: String = ""
 )
 
 @Entity(tableName = "price_history", indices = [Index("productId")])

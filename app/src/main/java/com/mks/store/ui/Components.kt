@@ -207,6 +207,20 @@ fun ChipBtn(text: String, selected: Boolean = false, onClick: () -> Unit) {
     }
 }
 
+/** Horizontal row of shelf groups. null = all, "" = items without a group. */
+@Composable
+fun CategoryChips(selected: String?, onSelect: (String?) -> Unit, modifier: Modifier = Modifier, allLabel: String? = null) {
+    val t = LocalTx.current
+    androidx.compose.foundation.lazy.LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { ChipBtn(allLabel ?: t("எல்லாம்", "All"), selected = selected == null) { onSelect(null) } }
+        items(com.mks.store.domain.Catalog.categories.size) { i ->
+            val c = com.mks.store.domain.Catalog.categories[i]
+            ChipBtn(c, selected = selected == c) { onSelect(c) }
+        }
+        item { ChipBtn(t("மற்றவை", "Others"), selected = selected == "") { onSelect("") } }
+    }
+}
+
 enum class Tab { HOME, CREDIT, STOCK, REPORTS }
 
 @Composable

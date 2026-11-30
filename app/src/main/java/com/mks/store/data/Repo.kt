@@ -64,6 +64,23 @@ class Repo(private val db: AppDatabase) {
         }
     }
 
+    /**
+     * Adds the default shop items that are not there yet (matched by Tamil name).
+     * Safe to run again: nothing is duplicated and nothing the owner changed is touched.
+     */
+    suspend fun seedDefaults(items: List<Product>): Int = db.withTransaction {
+        val have = dao.allNamesTa().map { it.trim() }.toHashSet()
+        var added = 0
+        val t = now()
+        for (p in items) {
+            if (p.nameTa.trim() in have) continue
+            val id = dao.insertProduct(p.copy(currentStock = 0, updatedAt = t))
+            if (p.costPaise > 0) dao.insertPrice(PriceHistory(productId = id, costPaise = p.costPaise, createdAt = t))
+            added++
+        }
+        added
+    }
+
     /** Remembers another name for an item, e.g. what the voice heard when the owner picked it. */
     suspend fun addAlias(id: Long, alias: String) = db.withTransaction {
         val a = alias.trim()

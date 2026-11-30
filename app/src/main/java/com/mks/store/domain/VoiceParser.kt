@@ -262,8 +262,16 @@ object VoiceParser {
                 // join "இருநூறு ஐம்பது" -> 250, "இருபது ஐந்து" -> 25
                 while (i + 1 < tokens.size) {
                     val next = numberOf(tokens[i + 1]) ?: break
+                    // only number WORDS join ("இருபது ஐந்து" = 25); "பால் 10 ரெண்டு" stays 10 and 2
+                    val digitsHere = tokens[i].any { it.isDigit() }
+                    val digitsNext = tokens[i + 1].any { it.isDigit() }
+                    if (digitsHere && digitsNext && !tokens[i + 1].contains('/')) break
+                    if (digitsHere != digitsNext && !tokens[i + 1].contains('/')) break
                     if (fractions.containsKey(tokens[i + 1]) || fractions.containsKey(stripSandhi(tokens[i + 1]))) break
-                    if (value >= BigDecimal(100) && next < value && value.remainder(BigDecimal(100)).signum() == 0) {
+                    if (value.stripTrailingZeros().scale() <= 0 && next < BigDecimal.ONE && tokens[i + 1].contains('/')) {
+                        // "2 1/2" -> 2.5
+                        value += next; i++
+                    } else if (value >= BigDecimal(100) && next < value && value.remainder(BigDecimal(100)).signum() == 0) {
                         value += next; i++
                     } else if (value >= BigDecimal(10) && next < BigDecimal(10) && value.remainder(BigDecimal.TEN).signum() == 0) {
                         value += next; i++
@@ -315,7 +323,7 @@ object VoiceParser {
         // Which amount is buying and which is selling.
         // Each selling / buying word picks ONE amount: "விக்கிற விலை 120" takes the amount after it,
         // "300 ரூபாய்க்கு விற்கணும்" takes the amount before it (the "க்கு" ending ties them).
-        val money = nums.filter { it.unit == U.RUPEE }
+        var money = nums.filter { it.unit == U.RUPEE }
         fun hasKku(m: Num): Boolean {
             val own = tokens.getOrNull(m.end) ?: ""
             val next = tokens.getOrNull(m.end + 1) ?: ""
@@ -383,8 +391,28 @@ object VoiceParser {
                 }
             }
         }
-        val product = if (bestProductScore >= 0.62) bestProduct else null
+        var product = if (bestProductScore >= 0.62) bestProduct else null
         val lex = if (bestLexScore >= 0.75) bestLex else null
+
+        // Packet items sold at different prices ("ஆவின் பால் ₹23" / "₹25"): the price said picks the packet.
+        // "ஆவின் 25 ரெண்டு" = two ₹25 packets, not ₹25 of milk.
+        val found = product
+        if (found != null && found.unitType == UnitType.PIECE) {
+            val base = baseName(found)
+            val variants = products.filter { it.unitType == UnitType.PIECE && baseName(it) == base }
+            if (variants.size > 1) {
+                for (nm in nums.filter { it.unit == U.RUPEE || it.unit == null }) {
+                    val paise = toBase(nm.value, 100)
+                    val pick = variants.firstOrNull { Pricing.sellRate(it.costPaise, it.marginType, it.marginValue) == paise } ?: continue
+                    product = pick
+                    nums.remove(nm)
+                    if (costNum === nm) costNum = null
+                    if (sellNum === nm) sellNum = null
+                    money = money.filter { it !== nm }
+                    break
+                }
+            }
+        }
 
         val name: String
         val known: Boolean
@@ -422,6 +450,10 @@ object VoiceParser {
         if (qty == 0L && bareNum != null && money.isNotEmpty() && isPiece) {
             qty = bareNum.value.setScale(0, RoundingMode.HALF_UP).toLong()
         }
+        // a packet picked by its price with no count said = 1 packet
+        if (product !== found && qty == 0L && money.isEmpty()) {
+            qty = bareNum?.value?.setScale(0, RoundingMode.HALF_UP)?.toLong()?.takeIf { it > 0 } ?: 1L
+        }
 
         return Heard(
             text = text,
@@ -441,6 +473,9 @@ object VoiceParser {
             sellIsPerUnit = sellNum?.perUnit ?: false
         )
     }
+
+    /** "ஆவின் பால் ₹23" -> "ஆவின்பால்": the name without its price, to group packet sizes. */
+    private fun baseName(p: Product): String = norm(p.nameTa.replace(Regex("₹\\s*\\d+"), ""))
 
     /** Score for a spoken window against a known name; strict for short windows. */
     private fun windowScore(q: String, n: String): Double {
