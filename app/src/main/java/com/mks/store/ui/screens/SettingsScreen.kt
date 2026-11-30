@@ -128,6 +128,11 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 Segmented(listOf("தமிழ்", "English"), if (s.ta) 0 else 1, { i -> scope.launch { app.putSetting("lang", if (i == 0) "ta" else "en") } })
             }
 
+            Section(t("பேசும் மொழி (voice)", "Voice language")) {
+                Segmented(listOf("தமிழ்", "English"), if (s.raw["voice_lang"] == "en") 1 else 0, { i -> scope.launch { app.putSetting("voice_lang", if (i == 0) "ta" else "en") } })
+                Label(t("தமிழ்-ல வச்சா தமிழ், English ரெண்டும் புரியும்.", "Tamil understands both Tamil and English words."))
+            }
+
             Section(t("கடை", "Shop")) {
                 MkField(shopName, { shopName = it }, t("கடை பெயர்", "Shop name"))
                 Spacer(Modifier.height(8.dp))

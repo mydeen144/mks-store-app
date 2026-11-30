@@ -571,8 +571,9 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean
                     }
                 }
                 Text(
-                    t("சரியா இருந்தா கீழ சேமி தட்டுங்க", "If it's right, tap Save below"),
-                    color = mk.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)
+                    if (heardLines.isEmpty()) t("எந்த பொருளும் புரியல. 🎤 தட்டி மறுபடி சொல்லுங்க", "Didn't understand any item. Tap 🎤 and say it again")
+                    else t("சரியா இருந்தா கீழ சேமி தட்டுங்க", "If it's right, tap Save below"),
+                    color = if (heardLines.isEmpty()) mk.dangerText else mk.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)
                 )
             }
         } else {

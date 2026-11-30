@@ -87,7 +87,10 @@ object VoiceParser {
         "பாக்கெட்" to U.PCS, "பாக்கெட்டு" to U.PCS, "எண்ணம்" to U.PCS, "packet" to U.PCS, "packets" to U.PCS,
         "pieces" to U.PCS, "piece" to U.PCS, "pcs" to U.PCS, "nos" to U.PCS,
         "ரூபாய்" to U.RUPEE, "ரூபா" to U.RUPEE, "ரூ" to U.RUPEE, "rupees" to U.RUPEE, "rupee" to U.RUPEE,
-        "rs" to U.RUPEE, "₹" to U.RUPEE
+        "rs" to U.RUPEE, "₹" to U.RUPEE,
+        // Tamil said in English letters (when voice typing is in English)
+        "rooba" to U.RUPEE, "roobai" to U.RUPEE, "rubai" to U.RUPEE, "ruba" to U.RUPEE, "rupai" to U.RUPEE, "ruva" to U.RUPEE,
+        "roova" to U.RUPEE, "rooba" to U.RUPEE, "kilova" to U.KG, "kiloku" to U.KG, "gramu" to U.G
     )
 
     /** Tamil forms with endings: கிலோவுக்கு, ரூபாய்க்கு, கிராமுக்கு, லிட்டருக்கு */
@@ -101,7 +104,10 @@ object VoiceParser {
         "ஒன்றரை" to bd("1.5"), "ஒண்ணரை" to bd("1.5"), "ஒன்னரை" to bd("1.5"),
         "இரண்டரை" to bd("2.5"), "ரெண்டரை" to bd("2.5"), "மூன்றரை" to bd("3.5"), "மூணரை" to bd("3.5"),
         "நாலரை" to bd("4.5"), "நான்கரை" to bd("4.5"), "ஐந்தரை" to bd("5.5"), "அஞ்சரை" to bd("5.5"),
-        "quarter" to bd("0.25"), "half" to bd("0.5"), "arai" to bd("0.5"), "kaal" to bd("0.25")
+        "quarter" to bd("0.25"), "half" to bd("0.5"), "arai" to bd("0.5"), "kaal" to bd("0.25"),
+        "mukkal" to bd("0.75"), "onnara" to bd("1.5"), "onnarai" to bd("1.5"), "rendara" to bd("2.5"), "rendarai" to bd("2.5"),
+        "irandarai" to bd("2.5"), "randara" to bd("2.5"), "moonara" to bd("3.5"), "munara" to bd("3.5"), "naalara" to bd("4.5"),
+        "anjara" to bd("5.5")
     )
 
     private val numberWords: Map<String, Long> = mapOf(
@@ -115,6 +121,13 @@ object VoiceParser {
         "முன்னூற்று" to 300, "முன்னூத்தி" to 300, "நானூறு" to 400, "நானூற்று" to 400, "ஐநூறு" to 500,
         "ஐநூற்று" to 500, "அஞ்சுநூறு" to 500, "ஆயிரம்" to 1000, "ஆயிரத்து" to 1000,
         "நூத்தம்பது" to 150, "இருநூத்தம்பது" to 250, "முன்னூத்தம்பது" to 350,
+        "onnu" to 1, "ondru" to 1, "oru" to 1, "rendu" to 2, "irandu" to 2, "randu" to 2, "moonu" to 3, "munu" to 3,
+        "naalu" to 4, "nalu" to 4, "anju" to 5, "ainthu" to 5, "aaru" to 6, "ezhu" to 7, "elu" to 7, "ettu" to 8, "onbathu" to 9,
+        "pathu" to 10, "padhu" to 10, "irupathu" to 20, "iruvathu" to 20, "muppathu" to 30, "naapathu" to 40, "narpathu" to 40,
+        "ambathu" to 50, "aimbathu" to 50, "arubathu" to 60, "aruvathu" to 60, "ezhubathu" to 70, "enbathu" to 80,
+        "thonnooru" to 90, "nooru" to 100, "noothi" to 100, "irunooru" to 200, "irunoothi" to 200, "munnooru" to 300,
+        "munnoothi" to 300, "naanooru" to 400, "naanoothi" to 400, "ainooru" to 500, "anjunooru" to 500, "aayiram" to 1000,
+        "noothambathu" to 150, "irunoothambathu" to 250, "munnoothambathu" to 350,
         "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5, "six" to 6, "seven" to 7,
         "eight" to 8, "nine" to 9, "ten" to 10, "fifteen" to 15, "twenty" to 20, "thirty" to 30,
         "forty" to 40, "fifty" to 50, "sixty" to 60, "seventy" to 70, "eighty" to 80, "ninety" to 90,
@@ -122,10 +135,10 @@ object VoiceParser {
     )
 
     /** Words that say "this amount is the SELLING price" (prefix match). */
-    private val sellMarkers = listOf("விற்க", "விற்கிற", "விற்ப", "விற்கு", "விக்க", "விக்கிற", "விக்கு", "விற்", "sell", "selling", "sale", "mrp")
+    private val sellMarkers = listOf("vikka", "vikkanum", "vikkira", "virka", "virkanum", "விற்க", "விற்கிற", "விற்ப", "விற்கு", "விக்க", "விக்கிற", "விக்கு", "விற்", "sell", "selling", "sale", "mrp")
 
     /** Words that say "this amount is the BUYING price". */
-    private val costMarkers = listOf("வாங்கின", "வாங்கி", "வாங்குன", "வாங்கிய", "அடக்க", "bought", "buy", "cost", "purchase", "purchased")
+    private val costMarkers = listOf("vangina", "vaangina", "vangi", "vaangi", "வாங்கின", "வாங்கி", "வாங்குன", "வாங்கிய", "அடக்க", "bought", "buy", "cost", "purchase", "purchased")
 
     /** Common spoken words that are never an item name. Only used when the item is new. */
     private val fillers = setOf(

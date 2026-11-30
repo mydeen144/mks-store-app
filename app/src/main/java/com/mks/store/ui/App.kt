@@ -95,6 +95,11 @@ class Nav(private val stack: SnapshotStateList<Screen>) {
     }
 }
 
+/** Voice typing language. Tamil by default, even when the screens are in English. */
+object VoiceLang {
+    var code: String = "ta-IN"
+}
+
 data class AppSettings(
     val ta: Boolean,
     val shopName: String,
@@ -133,6 +138,7 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit) {
         Box(Modifier.fillMaxSize().background(mk.bg)) {
             if (list != null) {
                 val settings = remember(list) { AppSettings.from(list.associate { it.k to it.v }) }
+                VoiceLang.code = if (settings.raw["voice_lang"] == "en") "en-IN" else "ta-IN"
                 CompositionLocalProvider(LocalTx provides Tx(settings.ta)) {
                     var splash by remember { mutableStateOf(true) }
                     Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {

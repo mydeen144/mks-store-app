@@ -425,4 +425,13 @@ class LogicTest {
         assertEquals(true, com.mks.store.domain.Upi.valid("9876543210@ybl"))
         assertEquals(false, com.mks.store.domain.Upi.valid("akka"))
     }
+
+    @Test fun tamilInEnglishLetters() {
+        val prods = com.mks.store.domain.Catalog.products().mapIndexed { i, p -> p.copy(id = i + 1L) }
+        val a = VoiceParser.priceList("kathirika rendara kilo irunoothambathu rooba munnooru rooba vikkanum", prods)
+        assertEquals(1, a.size)
+        assertEquals(2500L, a[0].qty)
+        assertEquals(10000L, a[0].costPerUnit)
+        assertEquals(12000L, a[0].sellPerUnit)
+    }
 }
