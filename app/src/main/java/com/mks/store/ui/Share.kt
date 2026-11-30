@@ -77,174 +77,228 @@ fun shopInfo(s: AppSettings) = ShopInfo(
 )
 
 object BillImage {
-    /** 576 px wide: sharp on WhatsApp, and prints edge to edge on 58 mm / 80 mm bill printers. */
-    private const val W = 576
-
-    fun render(shop: ShopInfo, bill: Bill, items: List<BillItem>, party: Party?, ta: Boolean, balanceDue: Long? = null): Bitmap {
+    /**
+     * Traditional thermal receipt, pure black on white (thermal paper prints no colour or grey).
+     * [width] = printer dots: 384 for 58 mm paper, 576 for 80 mm. Everything scales with it.
+     */
+    fun render(shop: ShopInfo, bill: Bill, items: List<BillItem>, party: Party?, ta: Boolean, balanceDue: Long? = null, width: Int = 576): Bitmap {
         fun t(a: String, b: String) = if (ta) a else b
-        val pad = 32f
+        val W = width
+        val k = W / 384f
+        val pad = 10f * k
         val right = W - pad
-        val ink = 0xFF111827.toInt()
-        val grey = 0xFF6B7280.toInt()
-        val blue = 0xFF1A73E8.toInt()
-        val amber = 0xFFB45309.toInt()
-        fun paint(size: Float, color: Int = ink, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) =
+        val black = 0xFF000000.toInt()
+        fun paint(size: Float, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = size; this.color = color; textAlign = align
+                textSize = size * k; color = black; textAlign = align
                 typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             }
+        val body = paint(21f)
+        val bodyB = paint(21f, true)
+        val bodyR = paint(21f, align = Paint.Align.RIGHT)
+        val bodyBR = paint(21f, true, Paint.Align.RIGHT)
+        val small = paint(18f)
+        val smallC = paint(18f, align = Paint.Align.CENTER)
+        val lineH = 30f * k
 
-        val shopTitle = paint(40f, ink, true, Paint.Align.CENTER).apply { letterSpacing = 0.08f }
-        val center = paint(21f, grey, align = Paint.Align.CENTER)
-        val label = paint(20f, grey)
-        val labelR = paint(20f, grey, align = Paint.Align.RIGHT)
-        val value = paint(22f, ink, true)
-        val valueR = paint(22f, ink, true, Paint.Align.RIGHT)
-        val head = paint(18f, grey, true).apply { letterSpacing = 0.05f }
-        val headR = paint(18f, grey, true, Paint.Align.RIGHT).apply { letterSpacing = 0.05f }
-        val item = paint(23f, ink)
-        val cell = paint(21f, grey, align = Paint.Align.RIGHT)
-        val cellAmt = paint(23f, ink, true, Paint.Align.RIGHT)
-        val row = paint(22f, ink)
-        val rowR = paint(22f, ink, align = Paint.Align.RIGHT)
-        val hair = Paint().apply { color = 0xFFE5E7EB.toInt(); strokeWidth = 2f }
-        val strong = Paint().apply { color = ink; strokeWidth = 3f }
-
-        // columns: item | qty | rate | amount (numbers right-aligned)
-        val colAmt = right
-        val colRate = right - 128f
-        val colQty = colRate - 104f
-        val itemW = colQty - 112f - pad
-
+        fun money(p: Long) = "₹" + Fmt.plainRupees(p)
         val due = if (bill.creditPaise > 0) (balanceDue ?: bill.creditPaise) else 0L
         val qrText = if (due > 0 && Upi.valid(shop.upiId)) Upi.link(shop.upiId, shop.name, due, "Bill ${bill.id}") else null
 
-        val bmp = Bitmap.createBitmap(W, 1000 + items.size * 120 + (if (qrText != null) 380 else 0), Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(W, ((1100 + items.size * 90 + (if (qrText != null) 330 else 0)) * k).toInt(), Bitmap.Config.ARGB_8888)
         val c = ACanvas(bmp)
         c.drawColor(0xFFFFFFFF.toInt())
-        // thin brand band at the very top
-        c.drawRect(0f, 0f, W.toFloat(), 8f, Paint().apply { color = blue })
-        var y = 30f
+        var y = 8f * k
 
-        // ---- shop
-        drawAwning(c, (W - 220f) / 2, y, 220f)
-        y += 60f + 44f
-        c.drawText(if (shop.name.equals("MKS Store", true)) "MKS STORE" else shop.name.uppercase(), W / 2f, y, shopTitle)
-        y += 10f
-        if (shop.address.isNotBlank()) { y += 30f; c.drawText(ellipsize(shop.address, center, W - 2 * pad), W / 2f, y, center) }
-        if (shop.phone.isNotBlank()) { y += 30f; c.drawText(t("போன்: ", "Ph: ") + shop.phone, W / 2f, y, center) }
-        y += 30f
-
-        // ---- bill title
-        c.drawLine(pad, y, right, y, strong); y += 40f
-        c.drawText(t("பில் / BILL", "BILL / RECEIPT"), W / 2f, y, paint(24f, ink, true, Paint.Align.CENTER).apply { letterSpacing = 0.12f })
-        y += 22f
-        c.drawLine(pad, y, right, y, strong); y += 38f
-
-        c.drawText(t("பில் எண்", "Bill no."), pad, y, label)
-        c.drawText(t("தேதி", "Date"), right, y, labelR)
-        y += 30f
-        c.drawText("#" + bill.id, pad, y, value)
-        c.drawText(Fmt.date(bill.createdAt) + "  " + Fmt.time(bill.createdAt), right, y, valueR)
-        if (party != null) {
-            y += 38f
-            c.drawText(t("வாடிக்கையாளர்", "Customer"), pad, y, label)
-            y += 30f
-            c.drawText(ellipsize(party.name, value, W - 2 * pad), pad, y, value)
+        fun dashed() {
+            val p = Paint().apply { color = black; strokeWidth = 2f * k }
+            var x = pad
+            while (x < right) { c.drawLine(x, y, minOf(x + 8f * k, right), y, p); x += 13f * k }
         }
-        y += 34f
+        fun double() {
+            val p = Paint().apply { color = black; strokeWidth = 2.5f * k }
+            c.drawLine(pad, y - 3f * k, right, y - 3f * k, p); c.drawLine(pad, y + 3f * k, right, y + 3f * k, p)
+        }
+        fun lr(l: String, r: String, lp: Paint = body, rp: Paint = bodyR) {
+            y += lineH; c.drawText(l, pad, y, lp); c.drawText(r, right, y, rp)
+        }
+        /** text with a small black icon in front, centred as a group */
+        fun iconCentered(icon: Int, text: String, p: Paint) {
+            y += lineH
+            val iw = p.textSize * 0.95f
+            val tw = p.measureText(text)
+            val x0 = (W - iw - 6f * k - tw) / 2
+            drawIcon(c, icon, x0, y - p.textSize * 0.82f, iw)
+            c.drawText(text, x0 + iw + 6f * k, y, Paint(p).apply { textAlign = Paint.Align.LEFT })
+        }
+        fun iconLeft(icon: Int, text: String, x: Float, p: Paint) {
+            val iw = p.textSize * 0.95f
+            drawIcon(c, icon, x, y - p.textSize * 0.82f, iw)
+            c.drawText(text, x + iw + 6f * k, y, p)
+        }
 
-        // ---- items table
-        c.drawLine(pad, y, right, y, hair); y += 30f
-        c.drawText(t("பொருள்", "ITEM"), pad, y, head)
-        c.drawText(t("அளவு", "QTY"), colQty, y, headR)
-        c.drawText(t("விலை", "RATE"), colRate, y, headR)
-        c.drawText(t("தொகை", "AMOUNT"), colAmt, y, headR)
-        y += 16f
-        c.drawLine(pad, y, right, y, hair)
+        // ---- shop header
+        drawAwningMono(c, (W - 200f * k) / 2, y, 200f * k)
+        y += 54f * k + 34f * k
+        c.drawText(if (shop.name.equals("MKS Store", true)) "MKS STORE" else shop.name.uppercase(), W / 2f, y, paint(34f, true, Paint.Align.CENTER).apply { letterSpacing = 0.1f })
+        if (shop.address.isNotBlank()) iconCentered(ICON_PIN, ellipsize(shop.address, small, W - 2 * pad - 30f * k), small)
+        if (shop.phone.isNotBlank()) iconCentered(ICON_PHONE, shop.phone, small)
+        y += 16f * k; dashed()
+
+        // ---- bill no, date, customer
+        y += lineH
+        iconLeft(ICON_BILL, t("பில் #", "Bill #") + bill.id, pad, bodyB)
+        c.drawText(java.text.SimpleDateFormat("dd-MM-yyyy", java.util.Locale.ENGLISH).format(java.util.Date(bill.createdAt)), right, y, bodyR)
+        y += lineH
+        if (party != null) iconLeft(ICON_USER, ellipsize(party.name, body, W * 0.55f), pad, body)
+        c.drawText(Fmt.time(bill.createdAt), right, y, bodyR)
+        y += 14f * k; dashed()
+
+        // ---- items: name on one line, "qty x rate ........ amount" below
+        y += lineH
+        c.drawText(t("பொருள்", "Item"), pad, y, bodyB)
+        c.drawText(t("தொகை", "Amount"), right, y, bodyBR)
+        y += 12f * k; dashed()
         for ((n, i) in items.withIndex()) {
-            y += 36f
-            val lines = wrap(i.productName, item, itemW, 2)
-            c.drawText("${n + 1}. " + lines[0], pad, y, item)
-            c.drawText(Fmt.qty(i.qty, i.unitType), colQty, y, cell)
-            c.drawText(Fmt.rupees(i.sellRatePaise) + Fmt.rateUnit(i.unitType).replace("/pc", ""), colRate, y, cell)
-            c.drawText(Fmt.rupees(i.amountPaise), colAmt, y, cellAmt)
-            for (extra in lines.drop(1)) { y += 30f; c.drawText("    $extra", pad, y, item) }
-            if (i.entryMode == EntryMode.AMOUNT) { y += 26f; c.drawText("    " + t("(தொகைக்கு கொடுத்தது)", "(sold by amount)"), pad, y, paint(18f, grey)) }
-            y += 16f
-            c.drawLine(pad, y, right, y, hair)
+            y += lineH + 2f * k
+            c.drawText(ellipsize("${n + 1}. " + i.productName, bodyB, right - pad), pad, y, bodyB)
+            y += lineH
+            val rateUnit = Fmt.rateUnit(i.unitType).replace("/pc", "")
+            c.drawText("   " + Fmt.qty(i.qty, i.unitType) + " x " + money(i.sellRatePaise) + rateUnit, pad, y, small)
+            c.drawText(money(i.amountPaise), right, y, bodyBR)
+            y += 6f * k
         }
+        y += 12f * k; dashed()
 
         // ---- totals
-        y += 36f
-        c.drawText(t("பொருட்கள்", "Items") + ": ${items.size}", pad, y, row)
-        c.drawText(t("மொத்தம் ", "Subtotal ") + Fmt.rupees(bill.subtotalPaise), right, y, rowR)
-        if (bill.roundOffPaise != 0L) {
-            y += 32f
-            c.drawText("Round off", pad, y, label)
-            c.drawText(Fmt.rupees(bill.roundOffPaise), right, y, rowR)
-        }
-        y += 22f
-        // total band
-        val band = RectF(pad, y, right, y + 70f)
-        c.drawRoundRect(band, 14f, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE8F0FE.toInt() })
-        c.drawText(t("செலுத்த வேண்டியது", "TOTAL"), pad + 20f, y + 46f, paint(26f, blue, true))
-        c.drawText(Fmt.rupees(bill.totalPaise), right - 20f, y + 48f, paint(36f, blue, true, Paint.Align.RIGHT))
-        y += 70f + 40f
+        lr(t("பொருட்கள்", "Items") + ": " + items.size, money(bill.subtotalPaise))
+        if (bill.roundOffPaise != 0L) lr("Round off", (if (bill.roundOffPaise > 0) "+" else "") + money(bill.roundOffPaise))
+        y += 16f * k; double()
+        y += 40f * k
+        c.drawText(t("மொத்தம்", "TOTAL"), pad, y, paint(28f, true))
+        c.drawText(money(bill.totalPaise), right, y, paint(30f, true, Paint.Align.RIGHT))
+        y += 18f * k; double()
 
-        val paidHow = when {
+        val how = when {
             bill.receivedPaise == 0L -> ""
             bill.upiPaise > 0 -> " (UPI)"
             else -> t(" (ரொக்கம்)", " (Cash)")
         }
-        c.drawText(t("கொடுத்தது", "Paid") + paidHow, pad, y, row)
-        c.drawText(Fmt.rupees(bill.receivedPaise), right, y, rowR)
-        if (bill.changePaise > 0) {
-            y += 34f
-            c.drawText(t("திருப்பி கொடுத்தது", "Change returned"), pad, y, row)
-            c.drawText(Fmt.rupees(bill.changePaise), right, y, rowR)
-        }
+        y += 6f * k
+        lr(t("கொடுத்தது", "Paid") + how, money(bill.receivedPaise))
+        if (bill.changePaise > 0) lr(t("மீதி கொடுத்தது", "Change"), money(bill.changePaise))
         if (bill.creditPaise > 0) {
-            y += 38f
-            c.drawText(t("இந்த பில் பாக்கி", "Balance on this bill"), pad, y, paint(23f, amber, true))
-            c.drawText(Fmt.rupees(bill.creditPaise), right, y, paint(25f, amber, true, Paint.Align.RIGHT))
-            if (balanceDue != null && balanceDue != bill.creditPaise) {
-                y += 34f
-                c.drawText(t("மொத்த பாக்கி (பழையதும் சேர்த்து)", "Total due (with old balance)"), pad, y, paint(22f, amber))
-                c.drawText(Fmt.rupees(balanceDue), right, y, paint(23f, amber, true, Paint.Align.RIGHT))
-            }
+            lr(t("இந்த பில் பாக்கி", "Balance (this bill)"), money(bill.creditPaise), bodyB, bodyBR)
+            if (balanceDue != null && balanceDue != bill.creditPaise) lr(t("மொத்த பாக்கி", "Total due"), money(balanceDue), bodyB, bodyBR)
         }
-        y += 28f
+        y += 14f * k; dashed()
 
         // ---- pay QR for what is due
         if (qrText != null) {
-            c.drawLine(pad, y, right, y, hair); y += 26f
+            y += 14f * k
             val m = qrMatrix(qrText)
-            val size = 250f
+            val size = 230f * k
             val x0 = (W - size) / 2
             val q = size / m.width
-            val black = Paint().apply { color = 0xFF000000.toInt() }
+            val bp = Paint().apply { color = black }
             for (yy in 0 until m.height) for (xx in 0 until m.width) if (m[xx, yy]) {
-                c.drawRect(x0 + xx * q, y + yy * q, x0 + (xx + 1) * q + 0.5f, y + (yy + 1) * q + 0.5f, black)
+                c.drawRect(x0 + xx * q, y + yy * q, x0 + (xx + 1) * q + 0.5f, y + (yy + 1) * q + 0.5f, bp)
             }
-            y += size + 32f
-            c.drawText(t("GPay / PhonePe-ல scan பண்ணி ", "Scan with GPay / PhonePe to pay ") + Fmt.rupees(due), W / 2f, y, paint(21f, ink, true, Paint.Align.CENTER))
-            y += 28f
-            c.drawText("UPI: " + shop.upiId, W / 2f, y, center)
-            y += 20f
+            y += size
+            iconCentered(ICON_SCAN, t("Scan பண்ணி ", "Scan to pay ") + money(due), bodyB)
+            y += lineH - 6f * k
+            c.drawText("UPI: " + shop.upiId, W / 2f, y, smallC)
+            y += 14f * k; dashed()
         }
 
         // ---- footer
-        y += 20f
-        c.drawLine(pad, y, right, y, strong); y += 42f
-        c.drawText(t("நன்றி! மீண்டும் வருக", "Thank you! Please visit again"), W / 2f, y, paint(24f, blue, true, Paint.Align.CENTER))
-        y += 30f
-        c.drawText(t("இது கணினி பில், கையொப்பம் தேவையில்லை", "Computer generated bill"), W / 2f, y, paint(17f, grey, align = Paint.Align.CENTER))
-        y += 30f
+        y += lineH + 6f * k
+        c.drawText("★ " + t("நன்றி! மீண்டும் வருக", "Thank you! Visit again") + " ★", W / 2f, y, paint(21f, true, Paint.Align.CENTER))
+        y += lineH
+        c.drawText(t("கணினி பில்", "Computer generated bill"), W / 2f, y, smallC)
+        y += 30f * k
 
         val out = Bitmap.createBitmap(bmp, 0, 0, W, minOf(y.toInt(), bmp.height))
         if (out !== bmp) bmp.recycle()
         return out
+    }
+
+    private const val ICON_PIN = 0
+    private const val ICON_PHONE = 1
+    private const val ICON_USER = 2
+    private const val ICON_BILL = 3
+    private const val ICON_SCAN = 4
+
+    /** Solid black icons, thick enough to survive a thermal print head. */
+    private fun drawIcon(c: ACanvas, icon: Int, x: Float, y: Float, s: Float) {
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF000000.toInt() }
+        val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF000000.toInt(); style = Paint.Style.STROKE; strokeWidth = s * 0.13f }
+        when (icon) {
+            ICON_PIN -> {
+                val cx = x + s / 2; val r = s * 0.34f
+                c.drawPath(APath().apply {
+                    moveTo(cx, y + s); lineTo(cx - r * 0.95f, y + r * 1.4f); lineTo(cx + r * 0.95f, y + r * 1.4f); close()
+                }, fill)
+                c.drawCircle(cx, y + r * 1.05f, r, fill)
+                c.drawCircle(cx, y + r * 1.05f, r * 0.42f, white)
+            }
+            ICON_PHONE -> {
+                c.drawRoundRect(RectF(x + s * 0.22f, y, x + s * 0.78f, y + s), s * 0.12f, s * 0.12f, fill)
+                c.drawRect(x + s * 0.30f, y + s * 0.12f, x + s * 0.70f, y + s * 0.78f, white)
+                c.drawCircle(x + s / 2, y + s * 0.89f, s * 0.05f, white)
+            }
+            ICON_USER -> {
+                c.drawCircle(x + s / 2, y + s * 0.28f, s * 0.24f, fill)
+                c.drawPath(APath().apply {
+                    moveTo(x + s * 0.08f, y + s); quadTo(x + s / 2, y + s * 0.38f, x + s * 0.92f, y + s); close()
+                }, fill)
+            }
+            ICON_BILL -> {
+                c.drawRect(x + s * 0.15f, y, x + s * 0.85f, y + s, fill)
+                for (i in 0..2) c.drawRect(x + s * 0.28f, y + s * (0.2f + i * 0.24f), x + s * 0.72f, y + s * (0.3f + i * 0.24f), white)
+            }
+            ICON_SCAN -> {
+                val l = s * 0.32f
+                for ((cx, cy) in listOf(x to y, x + s to y, x to y + s, x + s to y + s)) {
+                    val dx = if (cx == x) l else -l
+                    val dy = if (cy == y) l else -l
+                    c.drawLine(cx, cy, cx + dx, cy, stroke); c.drawLine(cx, cy, cx, cy + dy, stroke)
+                }
+                c.drawRect(x + s * 0.3f, y + s * 0.3f, x + s * 0.7f, y + s * 0.7f, fill)
+            }
+        }
+    }
+
+    /** The awning in black and white: solid black stripes and outlined white ones. */
+    private fun drawAwningMono(c: ACanvas, x: Float, y: Float, w: Float) {
+        val k = w / 260f
+        c.save(); c.translate(x, y); c.scale(k, k)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF000000.toInt() }
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF000000.toInt(); style = Paint.Style.STROKE; strokeWidth = 4f }
+        c.drawPath(APath().apply { moveTo(10f, 8f); lineTo(250f, 8f); lineTo(244f, 22f); lineTo(16f, 22f); close() }, fill)
+        for (i in 0 until 6) {
+            val x0 = 16f + i * 38f
+            val p = APath().apply {
+                moveTo(x0, 22f); lineTo(x0 + 38f, 22f); lineTo(x0 + 38f, 44f)
+                arcTo(RectF(x0, 25f, x0 + 38f, 63f), 0f, 180f, false); close()
+            }
+            if (i % 2 == 0) c.drawPath(p, fill) else c.drawPath(p, line)
+        }
+        c.restore()
+    }
+
+    /** 1-bit black / white, the way a thermal head prints it. */
+    fun toMono(src: Bitmap): Bitmap {
+        val w = src.width; val h = src.height
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        for (i in px.indices) {
+            val p = px[i]
+            val lum = ((p shr 16 and 0xFF) * 299 + (p shr 8 and 0xFF) * 587 + (p and 0xFF) * 114) / 1000
+            px[i] = if (lum < 150) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     /** Breaks a name into at most [maxLines] lines that fit [width]; the last line gets "…" if needed. */
@@ -375,14 +429,14 @@ fun rememberContactPicker(onPicked: (name: String, phone: String) -> Unit): () -
 
 // ---------------- Bill share / print buttons ----------------
 
-suspend fun makeBillPicture(app: com.mks.store.MksApp, s: AppSettings, billId: Long, ta: Boolean): Pair<Bitmap, Party?>? =
+suspend fun makeBillPicture(app: com.mks.store.MksApp, s: AppSettings, billId: Long, ta: Boolean, width: Int = 576): Pair<Bitmap, Party?>? =
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val dao = app.db.dao()
         val b = dao.bill(billId) ?: return@withContext null
         val items = dao.billItems(billId)
         val party = b.partyId?.let { dao.party(it) }
         val due = party?.let { dao.balance(it.id) }
-        BillImage.render(shopInfo(s), b, items, party, ta, due) to party
+        BillImage.render(shopInfo(s), b, items, party, ta, due, width) to party
     }
 
 /** "Send bill" and "Print" side by side. */
@@ -392,6 +446,7 @@ fun BillActions(app: com.mks.store.MksApp, s: AppSettings, billId: Long, modifie
     val t = LocalTx.current
     val mk = LocalMk.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val askBt = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     androidx.compose.foundation.layout.Row(modifier, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
         PillButton(
             t("Bill அனுப்பு", "Send bill"),
@@ -411,10 +466,20 @@ fun BillActions(app: com.mks.store.MksApp, s: AppSettings, billId: Long, modifie
         PillButton(
             "Print",
             onClick = {
+                val printer = s.raw["printer_mac"].orEmpty()
+                if (printer.isNotBlank() && ThermalPrinter.needsPermission(ctx)) { askBt.launch(android.Manifest.permission.BLUETOOTH_CONNECT); return@PillButton }
                 scope.launch {
-                    val r = makeBillPicture(app, s, billId, t.ta) ?: return@launch
-                    try { BillImage.print(ctx, r.first, billId) } catch (e: Exception) {
-                        android.widget.Toast.makeText(ctx, t("Print முடியல", "Could not print"), android.widget.Toast.LENGTH_SHORT).show()
+                    if (printer.isNotBlank()) {
+                        val r = makeBillPicture(app, s, billId, t.ta, ThermalPrinter.dots(s.raw["paper"])) ?: return@launch
+                        android.widget.Toast.makeText(ctx, t("Print ஆகுது…", "Printing…"), android.widget.Toast.LENGTH_SHORT).show()
+                        try { ThermalPrinter.print(ctx, printer, r.first) } catch (e: Exception) {
+                            android.widget.Toast.makeText(ctx, t("Printer கிடைக்கல. Printer on-ஆ, Bluetooth on-ஆ பாருங்க", "Printer not reachable. Check printer and Bluetooth are on"), android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    } else {
+                        val r = makeBillPicture(app, s, billId, t.ta) ?: return@launch
+                        try { BillImage.print(ctx, BillImage.toMono(r.first), billId) } catch (e: Exception) {
+                            android.widget.Toast.makeText(ctx, t("Print முடியல", "Could not print"), android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             },

@@ -73,6 +73,10 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var upiId by remember { mutableStateOf(s.raw["upi_id"].orEmpty()) }
     var hasPin by remember { mutableStateOf(runCatching { app.secure.hasPin() }.getOrDefault(false)) }
     var giveDialog by remember { mutableStateOf(false) }
+    var printerDialog by remember { mutableStateOf(false) }
+    val askBt = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) printerDialog = true
+    }
     val takeData = com.mks.store.ui.rememberHandoverReceive(app)
     var setPinDialog by remember { mutableStateOf(false) }
     var removePinDialog by remember { mutableStateOf(false) }
@@ -166,6 +170,45 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                         toast(t("சேமிச்சாச்சு", "Saved"))
                     }
                 }, enabled = changed && (upiId.isBlank() || com.mks.store.domain.Upi.valid(upiId)), height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+            }
+
+            Section(t("Bill printer (Bluetooth)", "Bill printer (Bluetooth)")) {
+                Label(t("Paper அளவு", "Paper size"))
+                Spacer(Modifier.height(6.dp))
+                Segmented(listOf("58 mm", "80 mm"), if (s.raw["paper"] == "80") 1 else 0, { i -> scope.launch { app.putSetting("paper", if (i == 1) "80" else "58") } })
+                Spacer(Modifier.height(10.dp))
+                val printerName = s.raw["printer_name"].orEmpty()
+                Label(if (printerName.isBlank()) t("Printer தேர்வு பண்ணல. இப்போ phone-ஓட print screen வரும்.", "No printer chosen. The phone's print screen is used.") else t("Printer: ", "Printer: ") + printerName)
+                Spacer(Modifier.height(8.dp))
+                PillButton(t("Printer தேர்வு", "Choose printer"), onClick = {
+                    if (com.mks.store.ui.ThermalPrinter.needsPermission(ctx)) askBt.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                    else if (!com.mks.store.ui.ThermalPrinter.bluetoothOn(ctx)) toast(t("Bluetooth on பண்ணுங்க", "Turn on Bluetooth"))
+                    else printerDialog = true
+                }, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+                if (printerName.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(t("Test print", "Test print"), onClick = {
+                            scope.launch {
+                                try {
+                                    val now = System.currentTimeMillis()
+                                    val bill = com.mks.store.data.Bill(id = 0, partyId = null, subtotalPaise = 12000, roundOffPaise = 0, totalPaise = 12000, receivedPaise = 20000, changePaise = 8000, creditPaise = 0, status = "PAID", createdAt = now)
+                                    val items = listOf(
+                                        com.mks.store.data.BillItem(billId = 0, productId = 0, productName = "கத்திரிக்காய்", unitType = "WEIGHT", qty = 1000, entryMode = "QTY", sellRatePaise = 4000, costRatePaise = 0, amountPaise = 4000, costPaise = 0),
+                                        com.mks.store.data.BillItem(billId = 0, productId = 0, productName = "ஆரோக்யா பால் ₹43", unitType = "PIECE", qty = 2, entryMode = "QTY", sellRatePaise = 4000, costRatePaise = 0, amountPaise = 8000, costPaise = 0)
+                                    )
+                                    val bmp = com.mks.store.ui.BillImage.render(com.mks.store.ui.shopInfo(s), bill, items, null, t.ta, null, com.mks.store.ui.ThermalPrinter.dots(s.raw["paper"]))
+                                    com.mks.store.ui.ThermalPrinter.print(ctx, s.raw["printer_mac"].orEmpty(), bmp)
+                                } catch (e: Exception) {
+                                    toast(t("Printer கிடைக்கல. Printer on-ஆ இருக்கா பாருங்க", "Printer not reachable. Is it on?"))
+                                }
+                            }
+                        }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                        PillButton(t("நீக்கு", "Remove"), onClick = {
+                            scope.launch { app.putSetting("printer_mac", ""); app.putSetting("printer_name", "") }
+                        }, color = mk.dangerBg, textColor = mk.dangerText, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                    }
+                }
             }
 
             Section(t("பாதுகாப்பு", "Security")) {
@@ -274,6 +317,26 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
     }
 
     if (giveDialog) com.mks.store.ui.HandoverSendDialog(app) { giveDialog = false }
+    if (printerDialog) {
+        val devices = remember { com.mks.store.ui.ThermalPrinter.paired(ctx) }
+        MkDialog({ printerDialog = false }) {
+            DialogTitle(t("Printer தேர்வு", "Choose printer"))
+            if (devices.isEmpty()) {
+                Text(
+                    t("Pair ஆன printer இல்ல. Phone Settings → Bluetooth-ல printer-ஐ pair பண்ணிட்டு (PIN பொதுவா 0000 / 1234) மறுபடி வாங்க.",
+                        "No paired printer. Pair it in phone Settings → Bluetooth (PIN is usually 0000 / 1234), then come back."),
+                    color = mk.text, fontSize = 15.sp
+                )
+            } else {
+                for (d in devices) {
+                    PillButton(d.name, onClick = {
+                        scope.launch { app.putSetting("printer_mac", d.address); app.putSetting("printer_name", d.name) }
+                        printerDialog = false
+                    }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+                }
+            }
+        }
+    }
     if (setPinDialog) {
         SetPinDialog(app, onDone = { setPinDialog = false; hasPin = true; toast(t("PIN வச்சாச்சு", "PIN set")) }, onDismiss = { setPinDialog = false })
     }
