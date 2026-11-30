@@ -11,6 +11,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
@@ -134,6 +139,7 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit) {
                         if (locked) LockScreen(app, onUnlock) else MainNav(app, settings)
                         if (!locked) UndoBar()
                         if (splash) SplashOverlay { splash = false }
+                        if (!splash) CrashReport(app)
                     }
                 }
             }
@@ -194,3 +200,34 @@ private fun MainNav(app: MksApp, s: AppSettings) {
 
 /** Saves one setting. */
 suspend fun MksApp.putSetting(k: String, v: String) = repo.put(k, v)
+
+
+/** After the app closed by itself: shows the reason once, with a button to send it on WhatsApp. */
+@Composable
+private fun CrashReport(app: MksApp) {
+    val t = LocalTx.current
+    val mk = LocalMk.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val file = remember { java.io.File(app.filesDir, com.mks.store.CRASH_FILE) }
+    var text by remember { mutableStateOf(if (file.exists()) file.readText() else null) }
+    val report = text ?: return
+    fun close() { file.delete(); text = null }
+    MkDialog({ close() }) {
+        DialogTitle(t("App திடீர்னு மூடிடுச்சு", "The app closed by itself"))
+        androidx.compose.material3.Text(
+            t("மன்னிக்கவும். இந்த விவரத்தை developer-க்கு அனுப்புங்க, சரி பண்ணிடலாம்.", "Sorry. Send these details to the developer so it can be fixed."),
+            color = mk.text, fontSize = 15.sp
+        )
+        Spacer(Modifier.height(12.dp))
+        PillButton(t("விவரம் அனுப்பு", "Send details"), onClick = {
+            try {
+                ctx.startActivity(android.content.Intent.createChooser(
+                    android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, report), null
+                ))
+            } catch (_: Exception) { }
+            close()
+        }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        PillButton(t("மூடு", "Close"), onClick = { close() }, color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth())
+    }
+}

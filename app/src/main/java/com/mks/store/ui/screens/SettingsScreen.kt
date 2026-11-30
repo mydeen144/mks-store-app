@@ -71,18 +71,18 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var shopPhone by remember { mutableStateOf(s.raw["shop_phone"].orEmpty()) }
     var shopAddress by remember { mutableStateOf(s.raw["shop_address"].orEmpty()) }
     var upiId by remember { mutableStateOf(s.raw["upi_id"].orEmpty()) }
-    var hasPin by remember { mutableStateOf(app.secure.hasPin()) }
+    var hasPin by remember { mutableStateOf(runCatching { app.secure.hasPin() }.getOrDefault(false)) }
     var giveDialog by remember { mutableStateOf(false) }
     val takeData = com.mks.store.ui.rememberHandoverReceive(app)
     var setPinDialog by remember { mutableStateOf(false) }
     var removePinDialog by remember { mutableStateOf(false) }
-    var bio by remember { mutableStateOf(app.secure.bioEnabled) }
-    val bioAvailable = remember { Bio.available(ctx) }
+    var bio by remember { mutableStateOf(runCatching { app.secure.bioEnabled }.getOrDefault(false)) }
+    val bioAvailable = remember { runCatching { Bio.available(ctx) }.getOrDefault(false) }
     var pinDialog by remember { mutableStateOf(false) }
     var pwdDialog by remember { mutableStateOf(false) }
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var hasPwd by remember { mutableStateOf(app.secure.backupPassword() != null) }
+    var hasPwd by remember { mutableStateOf(runCatching { app.secure.backupPassword() != null }.getOrDefault(false)) }
 
     fun toast(m: String) = Toast.makeText(ctx, m, Toast.LENGTH_LONG).show()
 
@@ -241,7 +241,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
             }
 
             Section(t("App update", "App update")) {
-                val build = remember { com.mks.store.security.Updater.currentBuild(ctx) }
+                val build = remember { runCatching { com.mks.store.security.Updater.currentBuild(ctx) }.getOrDefault(0) }
                 Label(t("இப்போ இருக்கிறது: build $build", "Installed: build $build"))
                 Spacer(Modifier.height(8.dp))
                 if (com.mks.store.ui.UpdateState.available != null) {

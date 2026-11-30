@@ -5,6 +5,8 @@ import com.mks.store.data.AppDatabase
 import com.mks.store.data.Repo
 import com.mks.store.security.Secure
 
+const val CRASH_FILE = "last_crash.txt"
+
 class MksApp : Application() {
     lateinit var db: AppDatabase
         private set
@@ -15,6 +17,20 @@ class MksApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // If the app ever closes by itself, keep the reason so it can be sent and fixed.
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            try {
+                val sw = java.io.StringWriter()
+                e.printStackTrace(java.io.PrintWriter(sw))
+                val info = packageManager.getPackageInfo(packageName, 0)
+                java.io.File(filesDir, CRASH_FILE).writeText(
+                    "MKS Store build ${info.versionName} · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}\n" +
+                        java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.ENGLISH).format(java.util.Date()) + "\n\n" + sw.toString().take(6000)
+                )
+            } catch (_: Throwable) { }
+            previous?.uncaughtException(thread, e)
+        }
         db = AppDatabase.build(this)
         repo = Repo(db)
         secure = Secure(this)

@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -530,11 +531,12 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean
         if (got.isEmpty()) Toast.makeText(ctx, t("புரியல. உதா: \"தக்காளி 5 கிலோ 150, வெங்காயம் 40\"", "Didn't get it. e.g. \"tomato 5 kg 150, onion 40\""), Toast.LENGTH_LONG).show()
     }
 
+    var search by remember { mutableStateOf("") }
     val list = when (mode) {
         0 -> products.filter { it.isDaily }
         1 -> products.filter { it.costPaise == 0L || edits.containsKey(it.id) }
         else -> products
-    }
+    }.filter { search.isBlank() || it.nameTa.contains(search, true) || it.nameEn.contains(search, true) || it.aliases.contains(search, true) }
     val changes = edits.mapNotNull { (id, txt) ->
         val v = Parse.money(txt) ?: return@mapNotNull null
         val p = products.firstOrNull { it.id == id } ?: return@mapNotNull null
@@ -542,13 +544,14 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean
     }.toMap()
 
     Column(Modifier.fillMaxSize()) {
-        Header(t("இன்றைய விலை", "Today's price"), onBack = { nav.back() }, subtitle = t("வாங்கின விலை மட்டும் மாத்துங்க", "Change cost price only")) {
+        Header(t("இன்றைய விலை", "Today's price"), onBack = { nav.back() }, subtitle = t("வாங்கின விலை போடுங்க, இல்ல பேசுங்க", "Type the buying price, or speak")) {
             IconBtn(Icons.Filled.Mic, t("பேசு", "Speak"), { listen() }, tint = mk.onPrimary, bg = mk.primary)
         }
         Segmented(
-            listOf(t("தினசரி", "Daily"), t("விலை போடணும்", "Needs price"), t("எல்லாம்", "All")), mode, { mode = it },
+            listOf(t("தினசரி", "Daily"), t("விலை இல்ல", "No price"), t("எல்லாம்", "All")), mode, { mode = it },
             Modifier.padding(horizontal = 16.dp)
         )
+        MkField(search, { search = it }, t("பொருள் தேடு", "Search item"), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
         if (heardText.isNotBlank()) {
             MkCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), padding = 14.dp, shape = RoundedCornerShape(22.dp)) {
                 HeardText(heardText, inCard = true) { heardText = ""; heardLines.clear() }
@@ -587,20 +590,22 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean
                 val txt = edits[p.id] ?: Fmt.moneyInput(p.costPaise)
                 val newCost = Parse.money(txt)
                 val newSell = sellEdits[p.id] ?: if (newCost != null) Pricing.sellRate(newCost, p.marginType, p.marginValue) else null
-                MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(22.dp), color = if (changes.containsKey(p.id)) mk.primaryBg else mk.card) {
+                MkCard(Modifier.fillMaxWidth(), padding = 12.dp, shape = RoundedCornerShape(18.dp), color = if (changes.containsKey(p.id)) mk.primaryBg else mk.card) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(displayName(p, t.ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Label(t("விக்கிற விலை ", "Sells at ") + (newSell?.let { Fmt.rupees(it) } ?: "—") + Fmt.rateUnit(p.unitType))
+                            Text(displayName(p, t.ta), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (newSell != null && newSell > 0) t("விக்க ", "Sell ") + Fmt.rupees(newSell) + Fmt.rateUnit(p.unitType)
+                                else t("விலை இன்னும் இல்ல", "No price yet"),
+                                color = if (newSell != null && newSell > 0) mk.successText else mk.sub, fontSize = 13.sp, maxLines = 1
+                            )
                         }
-                        Box(Modifier.width(130.dp)) {
-                            MkField(txt, { edits[p.id] = it; sellEdits.remove(p.id) }, t("1 ${unitLabelOf(p.unitType)}", "1 ${unitLabelOf(p.unitType)}"), keyboard = KeyboardType.Decimal, suffix = "₹")
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.width(112.dp)) {
+                            MkField(txt, { edits[p.id] = it; sellEdits.remove(p.id) }, "₹" + Fmt.rateUnit(p.unitType), keyboard = KeyboardType.Decimal)
                         }
-                    }
-                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val pv = if (newSell != null) amountPreview(newSell, p.unitType, s.gramStep) else ""
-                        Text(pv, color = mk.sub, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 2)
-                        ChipBtn(t("மொத்த விலை", "Lot price")) { lotFor = p }
+                        Spacer(Modifier.width(6.dp))
+                        IconBtn(Icons.Filled.Calculate, t("மொத்த விலை", "Lot price"), { lotFor = p }, tint = mk.primary, bg = mk.primaryBg, size = 44.dp)
                     }
                 }
             }

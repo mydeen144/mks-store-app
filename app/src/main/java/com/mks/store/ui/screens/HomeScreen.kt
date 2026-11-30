@@ -226,22 +226,22 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
 
         // Main action: bill (tap) or bill by voice (mic)
         Row(
-            Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(22.dp)).background(mk.text),
+            Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(22.dp)).background(mk.primary),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 Modifier.weight(1f).fillMaxHeight().bounceClick { nav.go(Screen.Billing()) },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
             ) {
-                Icon(Icons.Filled.Add, contentDescription = null, tint = mk.bg, modifier = Modifier.size(24.dp))
+                Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(t("பில் போடு", "New bill"), color = mk.bg, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                Text(t("பில் போடு", "New bill"), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
             }
             Box(
-                Modifier.padding(end = 10.dp).size(46.dp).clip(CircleShape).background(mk.primary).bounceClick { nav.go(Screen.Billing(voice = true)) },
+                Modifier.padding(end = 10.dp).size(46.dp).clip(CircleShape).background(Color.White).bounceClick { nav.go(Screen.Billing(voice = true)) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.Mic, contentDescription = t("பேசி பில் போடு", "Voice bill"), tint = Color.White, modifier = Modifier.size(24.dp))
+                Icon(Icons.Filled.Mic, contentDescription = t("பேசி பில் போடு", "Voice bill"), tint = mk.primary, modifier = Modifier.size(24.dp))
             }
         }
 
@@ -304,11 +304,11 @@ private fun Alert(icon: ImageVector, tint: Color, bg: Color, text: String, onCli
 private fun QuickAction(icon: ImageVector, label: String, tint: Color, modifier: Modifier, onClick: () -> Unit) {
     val mk = LocalMk.current
     Column(
-        modifier.height(86.dp).clip(RoundedCornerShape(20.dp)).background(mk.card).bounceClick(onClick = onClick).padding(8.dp),
+        modifier.height(92.dp).clip(RoundedCornerShape(20.dp)).background(mk.card).bounceClick(onClick = onClick).padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
         Spacer(Modifier.height(6.dp))
-        Text(label, color = mk.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = mk.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, lineHeight = 16.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
     }
 }
