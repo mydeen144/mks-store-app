@@ -752,6 +752,8 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val total = lines.sumOf { it.amount }
     val paidV = if (paid.isBlank()) total else Parse.money(paid)
     val credit = if (paidV != null && paidV < total) total - paidV else 0L
+    val extra = if (paidV != null && paidV > total) paidV - total else 0L
+    var keepExtra by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         Header(t("சரக்கு வாங்கினது", "Purchase"), onBack = { nav.back() }) {
@@ -789,6 +791,11 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 Spacer(Modifier.height(6.dp))
                 MkField(paid, { paid = it; error = "" }, t("கொடுத்த பணம் (காலி = முழுசா)", "Paid now (empty = full)"), keyboard = KeyboardType.Decimal, suffix = "₹")
                 if (credit > 0) Text(t("Supplier-க்கு பாக்கி ", "Due to supplier ") + Fmt.rupees(credit), color = mk.dangerText, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+                if (extra > 0) {
+                    Text(t("Supplier தர வேண்டிய சில்லறை ", "Change due from supplier ") + Fmt.rupees(extra), color = mk.successText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Segmented(listOf(t("✅ வாங்கிட்டேன்", "✅ Got it"), t("📥 அவரிடம் வரவு", "📥 They keep it")), if (keepExtra) 1 else 0, { keepExtra = it == 1 })
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                     Text(t("வாங்கின விலையை update பண்ணு", "Update cost price"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     Switch(checked = updateCost, onCheckedChange = { updateCost = it })
@@ -804,14 +811,17 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 Label(t("மொத்தம்", "Total"))
                 Text(Fmt.rupees(total), color = mk.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             }
-            PillButton(t("சேமி", "Save"), enabled = lines.isNotEmpty() && paidV != null && !saving, height = 56.dp, onClick = {
+            PillButton(t("சேமி", "Save"), enabled = lines.isNotEmpty() && paidV != null && !saving, height = 60.dp, onClick = {
                 if (credit > 0 && supplier == null) {
                     error = t("பாக்கிக்கு Supplier தேர்வு பண்ணுங்க", "Pick a supplier for the balance"); return@PillButton
+                }
+                if (extra > 0 && keepExtra && supplier == null) {
+                    error = t("வரவுக்கு Supplier தேர்வு பண்ணுங்க", "Pick the supplier who keeps the change"); return@PillButton
                 }
                 saving = true
                 scope.launch {
                     try {
-                        app.repo.savePurchase(supplier?.id, lines.toList(), paidV ?: total, updateCost)
+                        app.repo.savePurchase(supplier?.id, lines.toList(), paidV ?: total, updateCost, keepChange = keepExtra && extra > 0)
                         Toast.makeText(ctx, t("Stock-ல சேர்த்தாச்சு", "Added to stock"), Toast.LENGTH_SHORT).show()
                         nav.back()
                     } catch (e: Exception) {

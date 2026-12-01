@@ -453,6 +453,13 @@ class LogicTest {
         assertEquals("Pongal", days[F.dayStart(2027, 1, 15)])
     }
 
+    @Test fun drawerWithVaravu() {
+        // ₹70 bill, ₹100 given, ₹30 kept as வரவு: bill money 70 + வரவு 30 = drawer +100
+        assertEquals(10000L, com.mks.store.domain.Accounts.expectedCash(0, 7000, 0, 0, 0, 0, 0, 3000))
+        // later ₹30 given back
+        assertEquals(7000L, com.mks.store.domain.Accounts.expectedCash(0, 7000, 0, 0, 0, 0, 0, 3000 - 3000))
+    }
+
     @Test fun itemCodes() {
         val veg = Catalog.VEG
         val a = Product(id = 10, nameTa = "தக்காளி", nameEn = "Tomato", unitType = UnitType.WEIGHT, costPaise = 0, marginType = MarginType.PERCENT, marginValue = 0, category = veg)

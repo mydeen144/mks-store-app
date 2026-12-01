@@ -187,8 +187,13 @@ object BillImage {
             else -> t(" (ரொக்கம்)", " (Cash)")
         }
         y += 6f * k
-        lr(t("கொடுத்தது", "Paid") + how, money(bill.receivedPaise))
-        if (bill.changePaise > 0) lr(t("மீதி கொடுத்தது", "Change"), money(bill.changePaise))
+        if (bill.fromVaravuPaise > 0) lr(t("வரவில் கழித்தது", "From your வரவு"), "-" + money(bill.fromVaravuPaise))
+        if (bill.receivedPaise > 0 || bill.fromVaravuPaise == 0L) lr(t("கொடுத்தது", "Paid") + how, money(bill.receivedPaise))
+        if (bill.changePaise > 0) {
+            if (bill.keptPaise > 0) lr(t("வரவில் வைத்தது", "Kept for you"), money(bill.keptPaise), bodyB, bodyBR)
+            else lr(t("மீதி கொடுத்தது", "Change"), money(bill.changePaise))
+        }
+        if (balanceDue != null && balanceDue < 0) lr(t("உங்கள் வரவு", "Your வரவு"), money(-balanceDue), bodyB, bodyBR)
         if (bill.creditPaise > 0) {
             lr(t("இந்த பில் பாக்கி", "Balance (this bill)"), money(bill.creditPaise), bodyB, bodyBR)
             if (balanceDue != null && balanceDue != bill.creditPaise) lr(t("மொத்த பாக்கி", "Total due"), money(balanceDue), bodyB, bodyBR)

@@ -13,8 +13,9 @@ object Accounts {
      * Cash that should be in the drawer at closing.
      * [billMoney] = money received on bills (cash + UPI, refunds negative); the UPI part goes to the bank, not the drawer.
      */
-    fun expectedCash(opening: Long, billMoney: Long, upi: Long, collected: Long, purchasePaid: Long, supplierPaid: Long, expenses: Long): Long =
-        opening + (billMoney - upi) + collected - purchasePaid - supplierPaid - expenses
+    /** [varavuNet]: change kept / advances taken in cash minus வரவு given back (customers − suppliers) */
+    fun expectedCash(opening: Long, billMoney: Long, upi: Long, collected: Long, purchasePaid: Long, supplierPaid: Long, expenses: Long, varavuNet: Long = 0): Long =
+        opening + (billMoney - upi) + collected - purchasePaid - supplierPaid - expenses + varavuNet
 }
 
 /** Low-stock rule, the same everywhere (dashboard, Stock, buy lists, alerts). */

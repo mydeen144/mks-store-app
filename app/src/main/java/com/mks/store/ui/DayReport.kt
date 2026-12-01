@@ -39,7 +39,10 @@ data class DayReport(
     val expenseList: List<Expense>,
     val wasteList: List<Out>, val homeList: List<Out>,
     val purchaseList: List<PurchaseRow>,
-    val toBuy: List<BuyLine>
+    val toBuy: List<BuyLine>,
+    /** வரவு: change kept / advances today, given back today, used in bills today, and who still has some */
+    val varavuKept: Long = 0, val varavuBack: Long = 0, val varavuUsed: Long = 0,
+    val varavuList: List<Due> = emptyList()
 ) {
     data class Due(val name: String, val amount: Long, val days: Int)
     data class Out(val name: String, val qty: String, val value: Long)
@@ -74,6 +77,12 @@ suspend fun collectDayReport(app: MksApp, day: Long): DayReport = withContext(Di
     val waste = dao.observeWaste(s, e).first()
     val expenses = dao.observeExpenseTotal(s, e).first()
     val collected = dao.observePayments(PartyType.CUSTOMER, s, e).first()
+    val varavuNet = dao.observeVaravuCash(PartyType.CUSTOMER, s, e).first() - dao.observeVaravuCash(PartyType.SUPPLIER, s, e).first()
+    val varavuKept = -dao.observeLedgerSum(PartyType.CUSTOMER, listOf(LedgerType.ADVANCE, LedgerType.ADVANCE_UPI), s, e).first()
+    val varavuBack = dao.observeLedgerSum(PartyType.CUSTOMER, listOf(LedgerType.REFUND), s, e).first()
+    val varavuUsed = dao.observeLedgerSum(PartyType.CUSTOMER, listOf(LedgerType.USE), s, e).first()
+    val varavuList = dao.observePartyBalances(PartyType.CUSTOMER).first().filter { it.balance < 0 }
+        .map { DayReport.Due(it.party.name, -it.balance, 0) }.sortedByDescending { it.amount }
     val supplierPaid = dao.observePayments(PartyType.SUPPLIER, s, e).first()
     val purchasePaid = dao.observePurchasePaid(s, e).first()
     val purchases = dao.observePurchases(s, e).first()
@@ -111,7 +120,8 @@ suspend fun collectDayReport(app: MksApp, day: Long): DayReport = withContext(Di
         creditGiven = creditGiven, collected = collected, purchases = purchases, purchasePaid = purchasePaid, supplierPaid = supplierPaid,
         opening = opening, openedAt = dc?.createdAt,
         openTimes = dc?.let { com.mks.store.ui.screens.sessionsText(it) } ?: "",
-        expected = Accounts.expectedCash(opening, billMoney, upi, collected, purchasePaid, supplierPaid, expenses),
+        expected = Accounts.expectedCash(opening, billMoney, upi, collected, purchasePaid, supplierPaid, expenses, varavuNet),
+        varavuKept = varavuKept, varavuBack = varavuBack, varavuUsed = varavuUsed, varavuList = varavuList,
         items = items, ledger = dao.ledgerRows(s, e),
         dueCustomers = dues(PartyType.CUSTOMER), dueSuppliers = dues(PartyType.SUPPLIER),
         expenseList = dao.observeExpenses(s, e).first(),
@@ -192,6 +202,9 @@ object DayReportPdf {
         kv(t("கடன் போனது", "Credit given"), Fmt.rupees(r.creditGiven))
         kv(t("கடன் வசூல்", "Credit collected"), Fmt.rupees(r.collected))
         kv(t("சரக்கு வாங்கினது", "Purchases"), Fmt.rupees(r.purchases))
+        if (r.varavuKept != 0L) kv(t("வரவு வச்சது (சில்லறை / முன்பணம்)", "Kept as வரவு (change / advance)"), Fmt.rupees(r.varavuKept))
+        if (r.varavuUsed != 0L) kv(t("வரவு பில்லில் கழித்தது", "வரவு used in bills"), Fmt.rupees(r.varavuUsed))
+        if (r.varavuBack != 0L) kv(t("வரவு திருப்பி கொடுத்தது", "வரவு given back"), Fmt.rupees(r.varavuBack))
 
         heading(t("2. லாபம்", "2. Profit"))
         kv(t("பொருள் லாபம் (விலை − வாங்கின விலை)", "Item margin (price − cost)"), Fmt.rupees(r.margin))
@@ -208,11 +221,19 @@ object DayReportPdf {
         kv(t("+ கடன் வசூல்", "+ Credit collected"), Fmt.rupees(r.collected))
         kv(t("− சரக்குக்கு கொடுத்தது", "− Paid for stock"), Fmt.rupees(r.purchasePaid + r.supplierPaid))
         kv(t("− செலவு", "− Expenses"), Fmt.rupees(r.expenses))
+        val vNet = r.expected - (r.opening + r.cash + r.collected - r.purchasePaid - r.supplierPaid - r.expenses)
+        if (vNet != 0L) kv(t("± சில்லறை வரவு (நிகரம்)", "± வரவு cash (net)"), (if (vNet > 0) "+ " else "− ") + Fmt.rupees(kotlin.math.abs(vNet)))
         kv(t("இருக்கணும்", "Should be"), Fmt.rupees(r.expected), true)
         if (counted != null) {
             kv(t("எண்ணியது (Day Out)", "Counted (Day Out)"), Fmt.rupees(counted), true)
             val d = counted - r.expected
             kv(t("வித்தியாசம்", "Difference"), if (d == 0L) t("சரி ✓", "OK ✓") else (if (d < 0) t("குறைவு ", "Short ") else t("கூடுதல் ", "Extra ")) + Fmt.rupees(kotlin.math.abs(d)), true)
+        }
+
+        if (r.varavuList.isNotEmpty()) {
+            heading(t("நாம கொடுக்க வேண்டிய வரவு", "வரவு we hold for customers"))
+            for (d in r.varavuList) kv(d.name, Fmt.rupees(d.amount))
+            kv(t("மொத்தம்", "Total"), Fmt.rupees(r.varavuList.sumOf { it.amount }), true)
         }
 
         heading(t("4. ஒவ்வொரு பொருளும்", "4. Item by item"))

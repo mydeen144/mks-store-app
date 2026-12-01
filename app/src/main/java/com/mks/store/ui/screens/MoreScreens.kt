@@ -315,6 +315,9 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
                 ReportLine(t("+ கடன் வசூல்", "+ Credit collected"), rep.collected)
                 ReportLine(t("− சரக்குக்கு கொடுத்தது", "− Paid for stock"), rep.purchasePaid + rep.supplierPaid)
                 ReportLine(t("− செலவு", "− Expenses"), rep.expenses)
+                val vNet = rep.expected - (rep.opening + rep.cash + rep.collected - rep.purchasePaid - rep.supplierPaid - rep.expenses)
+                if (vNet != 0L) ReportLine(t("± சில்லறை வரவு", "± வரவு cash"), vNet)
+                if (rep.varavuList.isNotEmpty()) Label(t("நாம கொடுக்க வேண்டிய வரவு: ", "வரவு we hold: ") + Fmt.rupees(rep.varavuList.sumOf { it.amount }) + " · " + t("${rep.varavuList.size} பேர்", "${rep.varavuList.size} people"))
                 HorizontalDivider(Modifier.padding(vertical = 6.dp), color = mk.line)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(t("இருக்கணும்", "Should be"), color = mk.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))

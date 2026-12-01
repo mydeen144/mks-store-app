@@ -56,7 +56,7 @@ sealed interface Screen {
     data object Home : Screen
     data class Billing(val voice: Boolean = false) : Screen
     data object Payment : Screen
-    data class Success(val billId: Long, val total: Long, val received: Long, val change: Long, val credit: Long, val partyId: Long?) : Screen
+    data class Success(val billId: Long, val total: Long, val received: Long, val change: Long, val credit: Long, val partyId: Long?, val kept: Long = 0, val fromVaravu: Long = 0) : Screen
     data class Stock(val lowOnly: Boolean = false) : Screen
     data class ProductEdit(val id: Long?) : Screen
     data class TodayPrice(val missingOnly: Boolean = false) : Screen

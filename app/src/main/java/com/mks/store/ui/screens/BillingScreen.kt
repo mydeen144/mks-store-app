@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -81,8 +83,8 @@ import com.mks.store.ui.rememberFlow
 import kotlinx.coroutines.launch
 
 /** Builds a cart line. Returns null when the input is not usable. */
-fun makeLine(p: Product, amountMode: Boolean, qty: Long?, amount: Long?, gramStep: Long): CartLine? {
-    val rate = sellRateOf(p)
+fun makeLine(p: Product, amountMode: Boolean, qty: Long?, amount: Long?, gramStep: Long, rateOverride: Long? = null): CartLine? {
+    val rate = rateOverride?.takeIf { it > 0 } ?: sellRateOf(p)
     return if (amountMode) {
         if (amount == null || amount <= 0 || rate <= 0) return null
         val q = Pricing.qtyForAmount(amount, rate, p.unitType, gramStep)
@@ -112,6 +114,25 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     var voiceStarted by remember { mutableStateOf(false) }
     var newItemName by remember { mutableStateOf<String?>(null) }
     var showCart by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<CartLine?>(null) }
+    var budget by remember { mutableStateOf(false) }
+
+    fun remove(line: CartLine) {
+        val i = bill.lines.indexOf(line)
+        if (i < 0) return
+        bill.lines.removeAt(i)
+        com.mks.store.ui.UndoState.show(t("${displayName(line.product, t.ta)} நீக்கியாச்சு", "${displayName(line.product, t.ta)} removed")) {
+            bill.lines.add(i.coerceAtMost(bill.lines.size), line)
+        }
+    }
+    /** − / + for counted items; 0 removes */
+    fun step(line: CartLine, d: Long) {
+        val i = bill.lines.indexOfFirst { it.key == line.key }
+        if (i < 0) return
+        val q = line.qty + d
+        if (q <= 0) { remove(line); return }
+        makeLine(line.product, false, q, null, s.gramStep, line.sellRate)?.let { bill.lines[i] = it.copy(key = line.key) }
+    }
     // 0 = voice, 1 = code, 2 = tiles; the last one used opens next time
     var mode by remember { mutableStateOf(if (startVoice) 0 else when (s.raw["bill_mode"]) { "code" -> 1; "tiles" -> 2; else -> 0 }) }
 
@@ -161,7 +182,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         val i = bill.lines.indexOfFirst { it.product.id == p.id && it.mode == EntryMode.QTY }
         if (i >= 0) {
             val old = bill.lines[i]
-            makeLine(p, false, old.qty + 1, null, s.gramStep)?.let { bill.lines[i] = it.copy(key = old.key) }
+            makeLine(p, false, old.qty + 1, null, s.gramStep, old.sellRate)?.let { bill.lines[i] = it.copy(key = old.key) }
         } else makeLine(p, false, 1, null, s.gramStep)?.let { bill.lines.add(it) }
     }
 
@@ -258,7 +279,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
                         }
                     }
                     items(bill.lines, key = { it.key }) { line ->
-                        CartRow(line, t.ta, Modifier.animateItem()) { bill.lines.remove(line) }
+                        CartRow(line, t.ta, Modifier.animateItem(), onEdit = { editing = line }, onStep = { d -> step(line, d) }) { remove(line) }
                     }
                 }
             }
@@ -281,10 +302,13 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         MkDialog({ showCart = false }) {
             DialogTitle(t("பில் (${bill.lines.size})", "Bill (${bill.lines.size})"))
             LazyColumn(Modifier.height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(bill.lines, key = { it.key }) { line -> CartRow(line, t.ta, Modifier) { bill.lines.remove(line) } }
+                items(bill.lines, key = { it.key }) { line -> CartRow(line, t.ta, Modifier, onEdit = { editing = line }, onStep = { d -> step(line, d) }) { remove(line) } }
             }
             Spacer(Modifier.height(10.dp))
-            PillButton(t("சரி", "OK"), onClick = { showCart = false }, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(t("₹ இவ்வளவுக்குள்ள", "₹ Fit a budget"), onClick = { budget = true }, color = mk.card2, textColor = mk.text, height = 52.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                PillButton(t("சரி", "OK"), onClick = { showCart = false }, height = 52.dp, modifier = Modifier.weight(1f))
+            }
         }
         LaunchedEffect(bill.lines.size) { if (bill.lines.isEmpty()) showCart = false }
     }
@@ -306,6 +330,15 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
             query = ""
         }
     }
+
+    editing?.let { line ->
+        AddItemDialog(line.product, s.gramStep, initial = line, onDismiss = { editing = null }) { nl ->
+            val i = bill.lines.indexOfFirst { it.key == line.key }
+            if (i >= 0) bill.lines[i] = nl.copy(key = line.key)
+            editing = null
+        }
+    }
+    if (budget) BudgetDialog(bill, s, onDismiss = { budget = false }, onEdit = { budget = false; editing = it })
 
     newItemName?.let { n ->
         QuickProductDialog(app, n, null, s.gramStep, onDismiss = { newItemName = null }) { p, _, _ ->
@@ -468,15 +501,16 @@ private fun TileGrid(
 }
 
 @Composable
-private fun CartRow(line: CartLine, ta: Boolean, modifier: Modifier, onRemove: () -> Unit) {
+private fun CartRow(line: CartLine, ta: Boolean, modifier: Modifier, onEdit: () -> Unit, onStep: (Long) -> Unit, onRemove: () -> Unit) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val p = line.product
     val amountMode = line.mode == EntryMode.AMOUNT
-    MkCard(modifier.fillMaxWidth(), color = if (amountMode) mk.primaryBg else mk.card, padding = 12.dp, shape = RoundedCornerShape(22.dp)) {
+    val special = line.sellRate != sellRateOf(p)
+    MkCard(modifier.fillMaxWidth(), color = if (amountMode) mk.primaryBg else mk.card, padding = 12.dp, shape = RoundedCornerShape(22.dp), onClick = onEdit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Avatar(displayName(p, ta), p.id)
-            Spacer(Modifier.width(12.dp))
+            Text(com.mks.store.domain.ItemCode.emojiOf(p), fontSize = 24.sp)
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(displayName(p, ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (amountMode) {
@@ -485,34 +519,98 @@ private fun CartRow(line: CartLine, ta: Boolean, modifier: Modifier, onRemove: (
                         color = mk.primary, fontSize = 14.sp, fontWeight = FontWeight.Medium
                     )
                 } else {
-                    Label(Fmt.qty(line.qty, p.unitType) + " × " + Fmt.rupees(line.sellRate) + Fmt.rateUnit(p.unitType))
+                    Label(Fmt.qty(line.qty, p.unitType) + " × " + Fmt.rupees(line.sellRate) + Fmt.rateUnit(p.unitType) + if (special) t(" (சிறப்பு விலை)", " (special)") else "")
+                }
+                Text(t("✎ மாற்ற தொடுங்க", "✎ Tap to change"), color = mk.sub, fontSize = 11.sp)
+            }
+            if (p.unitType == UnitType.PIECE && !amountMode) {
+                IconBtn(Icons.Filled.Remove, "−", { onStep(-1) }, tint = mk.text, bg = mk.card2, size = 36.dp)
+                Text(line.qty.toString(), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp))
+                IconBtn(Icons.Filled.Add, "+", { onStep(1) }, tint = mk.onPrimary, bg = mk.primary, size = 36.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(Fmt.rupees(line.amount), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                IconBtn(Icons.Filled.Close, t("நீக்கு", "Remove"), onRemove, tint = mk.sub, bg = mk.card2, size = 32.dp)
+            }
+        }
+    }
+}
+
+/** "They only have ₹50": shows how much is over and lets the owner cut lines down. Nothing changes by itself. */
+@Composable
+private fun BudgetDialog(bill: BillingState, s: AppSettings, onDismiss: () -> Unit, onEdit: (CartLine) -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    var text by remember { mutableStateOf("") }
+    val limit = Parse.money(text)
+    val total = Pricing.roundBill(bill.subtotal, s.roundStep)
+    MkDialog(onDismiss) {
+        DialogTitle(t("Customer-கிட்ட எவ்வளவு இருக்கு?", "How much do they have?"))
+        MkField(text, { text = it }, t("தொகை", "Amount"), keyboard = KeyboardType.Decimal, suffix = "₹")
+        Spacer(Modifier.height(10.dp))
+        if (limit != null && limit > 0) {
+            val over = total - limit
+            if (over <= 0) Text("✓ " + t("போதும். இன்னும் ", "Fits. ") + Fmt.rupees(-over) + t(" மீதி", " to spare"), color = mk.successText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            else {
+                Text(Fmt.rupees(over) + t(" கூடுதல். எதை குறைக்கணும்? தொடுங்க:", " over. Tap a line to cut it down:"), color = mk.dangerText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.height(300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(bill.lines.sortedByDescending { it.amount }, key = { it.key }) { l ->
+                        MkCard(Modifier.fillMaxWidth(), padding = 12.dp, shape = RoundedCornerShape(16.dp), onClick = { onEdit(l) }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(displayName(l.product, t.ta), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                    Label(Fmt.qty(l.qty, l.product.unitType))
+                                }
+                                Text(Fmt.rupees(l.amount), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
-            Text(Fmt.rupees(line.amount), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(6.dp))
-            IconBtn(Icons.Filled.Close, t("நீக்கு", "Remove"), onRemove, tint = mk.sub, bg = mk.card2, size = 40.dp)
         }
+        Spacer(Modifier.height(10.dp))
+        PillButton(t("மூடு", "Close"), onClick = onDismiss, color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth())
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AddItemDialog(p: Product, gramStep: Long, onDismiss: () -> Unit, onAdd: (CartLine) -> Unit) {
+fun AddItemDialog(p: Product, gramStep: Long, initial: CartLine? = null, onDismiss: () -> Unit, onAdd: (CartLine) -> Unit) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val isPiece = p.unitType == UnitType.PIECE
     val big = if (p.unitType == UnitType.VOLUME) "L" else "kg"
     val small = if (p.unitType == UnitType.VOLUME) "ml" else "g"
-    var amountMode by remember { mutableStateOf(false) }
-    var bigUnit by remember { mutableStateOf(true) }
-    var text by remember { mutableStateOf("") }
-    val rate = sellRateOf(p)
+    val normalRate = sellRateOf(p)
+    // Editing a line already in the bill: start from what it is now
+    val startAmount = initial?.mode == EntryMode.AMOUNT
+    val startBig = initial == null || isPiece || startAmount || initial.qty % 1000 == 0L
+    var amountMode by remember { mutableStateOf(startAmount) }
+    var bigUnit by remember { mutableStateOf(startBig) }
+    var text by remember {
+        mutableStateOf(
+            when {
+                initial == null -> ""
+                startAmount -> Fmt.moneyInput(initial.amount)
+                isPiece -> initial.qty.toString()
+                startBig -> (initial.qty / 1000).toString()
+                else -> initial.qty.toString()
+            }
+        )
+    }
+    var priceText by remember { mutableStateOf(initial?.takeIf { it.sellRate != normalRate }?.let { Fmt.moneyInput(it.sellRate) } ?: "") }
+    var showPrice by remember { mutableStateOf(priceText.isNotEmpty()) }
+    val special = Parse.money(priceText)?.takeIf { it > 0 }
+    val rate = special ?: normalRate
 
     val line = if (amountMode) {
-        makeLine(p, true, null, Parse.money(text), gramStep)
+        makeLine(p, true, null, Parse.money(text), gramStep, special)
     } else {
         val factor = if (isPiece) 1L else if (bigUnit) 1000L else 1L
-        makeLine(p, false, Parse.decimal(text, factor), null, gramStep)
+        makeLine(p, false, Parse.decimal(text, factor), null, gramStep, special)
     }
 
     MkDialog(onDismiss) {
@@ -574,8 +672,13 @@ fun AddItemDialog(p: Product, gramStep: Long, onDismiss: () -> Unit, onAdd: (Car
         if (line != null && line.qty > p.currentStock) {
             Text(t("Stock-ல இவ்வளவு இல்ல", "Not enough stock"), color = mk.warningText, fontSize = 14.sp)
         }
+        Spacer(Modifier.height(10.dp))
+        if (showPrice) {
+            MkField(priceText, { priceText = it }, t("இந்த பில்லுக்கு மட்டும் விலை", "Price for this bill only"), keyboard = KeyboardType.Decimal, suffix = "₹" + Fmt.rateUnit(p.unitType))
+            Label(t("சாதாரண விலை ", "Normal price ") + Fmt.rupees(normalRate) + Fmt.rateUnit(p.unitType) + t(" மாறாது", " stays the same"))
+        } else ChipBtn(t("₹ விலை மாற்று (இந்த பில் மட்டும்)", "₹ Special price (this bill)")) { showPrice = true }
         Spacer(Modifier.height(14.dp))
-        PillButton(t("சேர்", "Add"), onClick = { line?.let(onAdd) }, enabled = line != null, modifier = Modifier.fillMaxWidth())
+        PillButton(if (initial != null) t("மாற்று", "Update") else t("சேர்", "Add"), onClick = { line?.let(onAdd) }, enabled = line != null, modifier = Modifier.fillMaxWidth())
     }
 }
 

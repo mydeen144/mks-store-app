@@ -89,6 +89,7 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val homeUse by rememberFlow(initial = 0L) { dao.observeHomeUse(start, end) }
     val cashSales by rememberFlow(initial = 0L) { dao.observeCashSales(start, end) }
     val collected by rememberFlow(initial = 0L) { dao.observePayments(PartyType.CUSTOMER, start, end) }
+    val varavuIn by rememberFlow(initial = 0L) { dao.observeVaravuCash(PartyType.CUSTOMER, start, end) }
     val receivable by rememberFlow(initial = 0L) { dao.observeOutstanding(PartyType.CUSTOMER) }
     val recvCount by rememberFlow(initial = 0) { dao.observeOutstandingCount(PartyType.CUSTOMER) }
     val payable by rememberFlow(initial = 0L) { dao.observeOutstanding(PartyType.SUPPLIER) }
@@ -113,7 +114,7 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val wWaste by rememberFlow(initial = 0L) { dao.observeWaste(week.first, week.second) }
     val wExp by rememberFlow(initial = 0L) { dao.observeExpenseTotal(week.first, week.second) }
     val profit = com.mks.store.domain.Accounts.profit(margin, roundOff, discount, homeUse, waste, expenses)
-    val cashIn = cashSales - upi + collected
+    val cashIn = cashSales - upi + collected + varavuIn
     val weekProfit = com.mks.store.domain.Accounts.profit(wMargin, wRound, wDiscount, wHome, wWaste, wExp)
     // sales per day, oldest first, last one is today
     val days = remember(weekTotals) {
@@ -194,6 +195,17 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
         }
 
         // Only when something needs attention
+        val homeCtx = androidx.compose.ui.platform.LocalContext.current
+        val pm = homeCtx.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(homeCtx.packageName)) {
+            Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("Notification தவறாம வர: battery saving-ல இருந்து விலக்கு கொடுங்க (தட்டுங்க)", "So reminders always come: allow the app to skip battery saving (tap)")) {
+                try {
+                    homeCtx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + homeCtx.packageName)))
+                } catch (e: Exception) {
+                    try { homeCtx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) { }
+                }
+            }
+        }
         if (low.isNotEmpty()) {
             Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("${low.size} பொருள் ${s.lowPct}%-க்கு கீழ", "${low.size} items below ${s.lowPct}%")) { nav.go(Screen.Stock(lowOnly = true)) }
         }

@@ -65,6 +65,14 @@ object LedgerType {
     const val PAYMENT = "PAYMENT"
     const val OPENING = "OPENING"
     const val CANCEL = "CANCEL"
+    /** "வரவு": money the shop holds for the person (change not given, advance). Negative amount. Cash. */
+    const val ADVANCE = "ADVANCE"
+    /** same as ADVANCE but it came by UPI, so it is not in the drawer */
+    const val ADVANCE_UPI = "ADVANCE_UPI"
+    /** வரவு given back in cash. Positive amount. */
+    const val REFUND = "REFUND"
+    /** வரவு used to pay a bill. Positive amount. No cash moves. */
+    const val USE = "USE"
 }
 
 @Entity(tableName = "products", indices = [Index("isActive")])
@@ -140,7 +148,13 @@ data class Bill(
     @ColumnInfo(defaultValue = "0")
     val discountPaise: Long = 0,
     /** for a RETURN: the bill the goods came from */
-    val returnOf: Long? = null
+    val returnOf: Long? = null,
+    /** change not given back, kept as the customer's வரவு */
+    @ColumnInfo(defaultValue = "0")
+    val keptPaise: Long = 0,
+    /** part of the total paid from the customer's வரவு */
+    @ColumnInfo(defaultValue = "0")
+    val fromVaravuPaise: Long = 0
 )
 
 @Entity(tableName = "bill_items", indices = [Index("billId"), Index("productId")])

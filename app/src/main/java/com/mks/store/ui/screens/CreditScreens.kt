@@ -117,11 +117,13 @@ fun CreditScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var q by remember { mutableStateOf("") }
     // 0 = everyone, 1 = 7+ days, 2 = 15+, 3 = 30+
     var ageFilter by remember { mutableStateOf(0) }
-    val type = if (tab == 0) PartyType.CUSTOMER else PartyType.SUPPLIER
-    val list by rememberFlow(type, initial = emptyList<PartyBalance>()) { app.db.dao().observePartyBalances(type) }
+    // 0 = customers owe us, 1 = we owe suppliers, 2 = வரவு we hold for customers
+    val type = if (tab == 1) PartyType.SUPPLIER else PartyType.CUSTOMER
+    val all by rememberFlow(type, initial = emptyList<PartyBalance>()) { app.db.dao().observePartyBalances(type) }
+    val list = if (tab == 2) all.filter { it.balance < 0 } else all
     val age = rememberCreditAge(app, type)
-    val total = list.filter { it.balance > 0 }.sumOf { it.balance }
-    val count = list.count { it.balance > 0 }
+    val total = if (tab == 2) -list.sumOf { it.balance } else list.filter { it.balance > 0 }.sumOf { it.balance }
+    val count = if (tab == 2) list.size else list.count { it.balance > 0 }
     val counts = (1..3).map { b -> list.count { it.balance > 0 && Aging.bucket(age[it.party.id] ?: 0) >= b } }
     val shown = list
         .filter { q.isBlank() || it.party.name.contains(q, true) || it.party.phone.contains(q) }
@@ -135,20 +137,25 @@ fun CreditScreen(app: MksApp, s: AppSettings, nav: Nav) {
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Segmented(listOf(t("வர வேண்டியது", "To receive"), t("கொடுக்க வேண்டியது", "To pay")), tab, { tab = it; ageFilter = 0 })
+                Segmented(listOf(t("🔴 கடன்", "🔴 Credit"), t("Supplier", "Supplier"), t("🟢 வரவு", "🟢 வரவு")), tab, { tab = it; ageFilter = 0 })
                 Spacer(Modifier.height(10.dp))
+                val (cardBg, cardFg) = when (tab) { 0 -> mk.warningBg to mk.warningText; 1 -> mk.dangerBg to mk.dangerText; else -> mk.successBg to mk.successText }
                 MkCard(
-                    Modifier.fillMaxWidth(), color = if (tab == 0) mk.warningBg else mk.dangerBg, padding = 20.dp,
+                    Modifier.fillMaxWidth(), color = cardBg, padding = 20.dp,
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp, bottomEnd = 12.dp, bottomStart = 32.dp)
                 ) {
                     Text(
-                        if (tab == 0) t("மொத்த பாக்கி · $count பேர்", "Total due · $count people") else t("நாம் கொடுக்க வேண்டியது · $count", "We owe · $count"),
-                        color = if (tab == 0) mk.warningText else mk.dangerText, fontSize = 15.sp
+                        when (tab) {
+                            0 -> t("நமக்கு வர வேண்டியது · $count பேர்", "Customers owe us · $count")
+                            1 -> t("நாம் Supplier-க்கு கொடுக்க வேண்டியது · $count", "We owe suppliers · $count")
+                            else -> t("நாம கொடுக்க வேண்டிய வரவு (சில்லறை / முன்பணம்) · $count", "வரவு we hold (change / advance) · $count")
+                        },
+                        color = cardFg, fontSize = 15.sp
                     )
-                    MoneyCounter(total, TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Bold), if (tab == 0) mk.warningText else mk.dangerText)
+                    MoneyCounter(total, TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Bold), cardFg)
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (tab != 2) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChipBtn(t("எல்லாம்", "All"), selected = ageFilter == 0) { ageFilter = 0 }
                     ChipBtn("🟡 7+ · ${counts[0]}", selected = ageFilter == 1) { ageFilter = 1 }
                     ChipBtn("🟠 15+ · ${counts[1]}", selected = ageFilter == 2) { ageFilter = 2 }
@@ -178,7 +185,7 @@ fun CreditScreen(app: MksApp, s: AppSettings, nav: Nav) {
                             }
                         }
                         Text(
-                            Fmt.rupees(pb.balance), fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            Fmt.rupees(if (pb.balance < 0) -pb.balance else pb.balance) + if (pb.balance < 0) t(" வரவு", " held") else "", fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             color = when {
                                 pb.balance > 0 && tab == 0 -> mk.warningText
                                 pb.balance > 0 -> mk.dangerText
@@ -247,6 +254,8 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
     val balance by rememberFlow(partyId, initial = 0L) { app.db.dao().observeBalance(partyId) }
     val entries by rememberFlow(partyId, initial = emptyList<LedgerEntry>()) { app.db.dao().observeLedger(partyId) }
     var payDialog by remember { mutableStateOf(false) }
+    var advanceDialog by remember { mutableStateOf(false) }
+    var refundDialog by remember { mutableStateOf(false) }
     var creditDialog by remember { mutableStateOf(false) }
     var editDialog by remember { mutableStateOf(false) }
     var editEntry by remember { mutableStateOf<LedgerEntry?>(null) }
@@ -274,7 +283,8 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
                 ) {
                     val label = when {
                         balance == 0L -> t("கணக்கு சரி", "All settled")
-                        balance < 0 -> t("முன்பணம்", "Advance")
+                        balance < 0 && isCustomer -> t("நாம கொடுக்க வேண்டிய வரவு", "வரவு we hold for them")
+                        balance < 0 -> t("அவங்க நமக்கு தர வேண்டியது (வரவு)", "They hold our money (வரவு)")
                         isCustomer -> t("இவங்க தர வேண்டியது", "They owe you")
                         else -> t("நாம் தர வேண்டியது", "You owe them")
                     }
@@ -291,6 +301,19 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
                     PillButton(
                         t("கடன் சேர்", "Add due"), onClick = { com.mks.store.ui.DayState.needOpen { creditDialog = true } }, icon = Icons.Filled.Add,
                         color = mk.card, textColor = mk.text, modifier = Modifier.weight(1f), height = 52.dp, fontSize = 15
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(
+                        if (isCustomer) t("+ முன்பணம் வாங்கினேன்", "+ Took advance") else t("+ முன்பணம் கொடுத்தேன்", "+ Gave advance"),
+                        onClick = { com.mks.store.ui.DayState.needOpen { advanceDialog = true } },
+                        color = mk.successBg, textColor = mk.successText, modifier = Modifier.weight(1f), height = 48.dp, fontSize = 14
+                    )
+                    if (balance < 0) PillButton(
+                        if (isCustomer) t("வரவு திருப்பி கொடுத்தேன்", "Gave வரவு back") else t("சில்லறை வாங்கிட்டேன்", "Got our money back"),
+                        onClick = { com.mks.store.ui.DayState.needOpen { refundDialog = true } },
+                        color = mk.card, textColor = mk.text, modifier = Modifier.weight(1f), height = 48.dp, fontSize = 14
                     )
                 }
                 if (isCustomer && balance > 0 && p.phone.isNotBlank()) {
@@ -316,6 +339,9 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             val title = when (e.type) {
+                                LedgerType.ADVANCE, LedgerType.ADVANCE_UPI -> if (e.amountPaise < 0) (if (isCustomer) t("வரவு வச்சது", "வரவு kept") else t("Supplier-கிட்ட வரவு", "வரவு with supplier")) else t("வரவு ரத்து", "வரவு reversed")
+                                LedgerType.REFUND -> if (isCustomer) t("வரவு திருப்பி கொடுத்தது", "வரவு given back") else t("Supplier சில்லறை கொடுத்தார்", "Supplier gave it back")
+                                LedgerType.USE -> if (e.amountPaise > 0) t("வரவில் பில் கழிப்பு", "Bill paid from வரவு") else t("வரவு திரும்ப வந்தது (பில் cancel)", "வரவு back (bill cancelled)")
                                 LedgerType.PAYMENT -> if (isCustomer) t("பணம் வந்தது", "Payment received") else t("பணம் கொடுத்தது", "Payment made")
                                 LedgerType.CANCEL -> t("பில் cancel", "Bill cancelled")
                                 LedgerType.OPENING -> t("கடன் சேர்த்தது", "Due added")
@@ -343,6 +369,28 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
             initial = if (balance > 0) balance else 0,
             onSave = { amt, note -> scope.launch { app.repo.addPayment(partyId, amt, note); payDialog = false } },
             onDismiss = { payDialog = false }
+        )
+    }
+    if (advanceDialog) {
+        AmountDialog(
+            if (isCustomer) t("முன்பணம் வாங்கினேன் (வரவு)", "Advance received (வரவு)") else t("முன்பணம் கொடுத்தேன்", "Advance paid"),
+            t("சேமி", "Save"),
+            onSave = { amt, note -> scope.launch { app.repo.addAdvance(partyId, amt, note.ifBlank { "முன்பணம்" }); advanceDialog = false } },
+            onDismiss = { advanceDialog = false }
+        )
+    }
+    if (refundDialog) {
+        AmountDialog(
+            if (isCustomer) t("வரவு திருப்பி கொடுத்தேன்", "Gave வரவு back") else t("Supplier சில்லறை கொடுத்தார்", "Supplier gave it back"),
+            t("சேமி", "Save"),
+            initial = if (balance < 0) -balance else 0,
+            onSave = { amt, note ->
+                scope.launch {
+                    try { app.repo.refundVaravu(partyId, amt, note); refundDialog = false }
+                    catch (e: Exception) { Toast.makeText(ctx, t("வரவை விட அதிகம்", "More than the வரவு"), Toast.LENGTH_SHORT).show() }
+                }
+            },
+            onDismiss = { refundDialog = false }
         )
     }
     if (creditDialog) {

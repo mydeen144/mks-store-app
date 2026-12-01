@@ -126,35 +126,48 @@ class Repo(private val db: AppDatabase) {
 
     // ---------------- Billing ----------------
 
-    data class BillResult(val billId: Long, val total: Long, val received: Long, val change: Long, val credit: Long)
+    data class BillResult(val billId: Long, val total: Long, val received: Long, val change: Long, val credit: Long, val kept: Long = 0, val fromVaravu: Long = 0)
 
     /**
      * Saves bill + items + stock movements + credit entry in ONE transaction.
      * If anything fails nothing is saved.
      */
-    suspend fun saveBill(lines: List<CartLine>, partyId: Long?, roundStep: Long, receivedPaise: Long, upi: Boolean = false, discountPaise: Long = 0): BillResult {
+    suspend fun saveBill(
+        lines: List<CartLine>, partyId: Long?, roundStep: Long, receivedPaise: Long, upi: Boolean = false, discountPaise: Long = 0,
+        /** change not given: keep it as the customer's வரவு */
+        keepChange: Boolean = false,
+        /** pay this much of the bill from the customer's வரவு */
+        useVaravu: Long = 0
+    ): BillResult {
         require(lines.isNotEmpty()) { "Empty bill" }
         require(receivedPaise >= 0) { "Bad amount" }
         val subtotal = lines.sumOf { it.amount }
         require(discountPaise in 0..subtotal) { "Bad discount" }
         val total = Pricing.roundBill(subtotal - discountPaise, roundStep)
         val roundOff = total - (subtotal - discountPaise)
-        val credit = if (receivedPaise < total) total - receivedPaise else 0L
-        val change = if (receivedPaise > total) receivedPaise - total else 0L
+        val use = useVaravu.coerceIn(0L, total)
+        val payable = total - use
+        val credit = if (receivedPaise < payable) payable - receivedPaise else 0L
+        val change = if (receivedPaise > payable) receivedPaise - payable else 0L
+        val kept = if (keepChange) change else 0L
         require(credit == 0L || partyId != null) { "Customer needed for credit" }
+        require(kept == 0L || partyId != null) { "Customer needed to keep change" }
         val status = when {
             credit == 0L -> BillStatus.PAID
-            receivedPaise == 0L -> BillStatus.CREDIT
+            receivedPaise == 0L && use == 0L -> BillStatus.CREDIT
             else -> BillStatus.PARTIAL
         }
         val id = db.withTransaction {
             val t = now()
+            if (use > 0) require(partyId != null && -dao.balance(partyId) >= use) { "Not enough வரவு" }
+            val before = partyId?.let { dao.balance(it) } ?: 0L
             val billId = dao.insertBill(
                 Bill(
                     partyId = partyId, subtotalPaise = subtotal, roundOffPaise = roundOff, totalPaise = total,
                     receivedPaise = receivedPaise, changePaise = change, creditPaise = credit, status = status, createdAt = t,
-                    upiPaise = if (upi) minOf(receivedPaise, total) else 0L,
-                    discountPaise = discountPaise
+                    // UPI with change paid back in cash: all of it came by UPI, the change left the drawer
+                    upiPaise = if (upi) (if (kept > 0) minOf(receivedPaise, payable) else receivedPaise) else 0L,
+                    discountPaise = discountPaise, keptPaise = kept, fromVaravuPaise = use
                 )
             )
             dao.insertBillItems(lines.map {
@@ -168,12 +181,29 @@ class Repo(private val db: AppDatabase) {
                 dao.insertMove(StockMove(productId = l.product.id, qtyChange = -l.qty, type = MoveType.SALE, valuePaise = l.cost, refId = billId, createdAt = t))
                 dao.addStock(l.product.id, -l.qty, t)
             }
-            if (credit > 0 && partyId != null) {
-                dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.CREDIT, amountPaise = credit, billId = billId, note = "Bill #$billId", createdAt = t))
+            if (partyId != null) {
+                if (credit > 0) dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.CREDIT, amountPaise = credit, billId = billId, note = "Bill #$billId", createdAt = t))
+                if (use > 0) dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.USE, amountPaise = use, billId = billId, note = "Bill #$billId", createdAt = t))
+                if (kept > 0) keepFor(partyId, kept, before, upi, t, billId = billId)
             }
             billId
         }
-        return BillResult(id, total, receivedPaise, change, credit)
+        return BillResult(id, total, receivedPaise, change, credit, kept, use)
+    }
+
+    /**
+     * Extra money kept for a person. If they already owe the shop (or the shop owes a supplier),
+     * it first clears that due; the rest is their வரவு.
+     */
+    private suspend fun keepFor(partyId: Long, amount: Long, balanceBefore: Long, upi: Boolean, t: Long, billId: Long? = null, purchaseId: Long? = null) {
+        val toDue = if (balanceBefore > 0 && !upi) minOf(amount, balanceBefore) else 0L
+        val ref = billId?.let { "Bill #$it" } ?: purchaseId?.let { "Purchase #$it" } ?: ""
+        if (toDue > 0) dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.PAYMENT, amountPaise = -toDue, billId = billId, purchaseId = purchaseId, note = "$ref சில்லறை → பாக்கியில் கழிப்பு", createdAt = t))
+        val rest = amount - toDue
+        if (rest > 0) dao.insertLedger(LedgerEntry(
+            partyId = partyId, type = if (upi) LedgerType.ADVANCE_UPI else LedgerType.ADVANCE, amountPaise = -rest,
+            billId = billId, purchaseId = purchaseId, note = "$ref சில்லறை வரவு", createdAt = t
+        ))
     }
 
     /** Cancel = reverse entries, never delete. Safe to call twice. */
@@ -189,11 +219,38 @@ class Repo(private val db: AppDatabase) {
         if (b.creditPaise > 0 && b.partyId != null) {
             dao.insertLedger(LedgerEntry(partyId = b.partyId, type = LedgerType.CANCEL, amountPaise = -b.creditPaise, billId = billId, note = "Bill #$billId cancelled", createdAt = t))
         }
+        // வரவு used or kept on this bill goes back as it was
+        for (e in dao.ledgerOfBill(billId)) {
+            if (e.type in listOf(LedgerType.USE, LedgerType.ADVANCE, LedgerType.ADVANCE_UPI, LedgerType.PAYMENT) && e.createdAt == b.createdAt) {
+                dao.insertLedger(e.copy(id = 0, amountPaise = -e.amountPaise, note = "Bill #$billId cancelled", createdAt = t))
+            }
+        }
+    }
+
+    /** Money the person leaves with the shop (advance / change not given). */
+    suspend fun addAdvance(partyId: Long, amount: Long, note: String, upi: Boolean = false) {
+        require(amount > 0)
+        dao.insertLedger(LedgerEntry(partyId = partyId, type = if (upi) LedgerType.ADVANCE_UPI else LedgerType.ADVANCE, amountPaise = -amount, note = note, createdAt = now()))
+    }
+
+    /** வரவு given back in cash (or, for a supplier, the change they gave us). */
+    suspend fun refundVaravu(partyId: Long, amount: Long, note: String) = db.withTransaction {
+        require(amount > 0)
+        require(amount <= -dao.balance(partyId)) { "More than the வரவு" }
+        dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.REFUND, amountPaise = amount, note = note, createdAt = now()))
+    }
+
+    /** A customer whose name is not known: "வரவு #12". */
+    suspend fun newTokenParty(): Party = db.withTransaction {
+        val n = (dao.setting("varavu_token")?.toIntOrNull() ?: 0) + 1
+        put("varavu_token", n.toString())
+        val id = dao.insertParty(Party(name = "வரவு #$n", type = PartyType.CUSTOMER))
+        dao.party(id)!!
     }
 
     // ---------------- Purchases & home use ----------------
 
-    suspend fun savePurchase(partyId: Long?, lines: List<PurchaseLine>, paidPaise: Long, updateCost: Boolean): Long {
+    suspend fun savePurchase(partyId: Long?, lines: List<PurchaseLine>, paidPaise: Long, updateCost: Boolean, keepChange: Boolean = false): Long {
         require(lines.isNotEmpty()) { "Empty purchase" }
         require(paidPaise >= 0)
         val total = lines.sumOf { it.amount }
@@ -220,6 +277,10 @@ class Repo(private val db: AppDatabase) {
             }
             if (credit > 0 && partyId != null) {
                 dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.CREDIT, amountPaise = credit, purchaseId = pid, note = "Purchase #$pid", createdAt = t))
+            }
+            // We paid more and the supplier had no change: they hold it for us
+            if (keepChange && partyId != null && paidPaise > total) {
+                keepFor(partyId, paidPaise - total, dao.balance(partyId), false, t, purchaseId = pid)
             }
             pid
         }

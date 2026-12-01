@@ -157,8 +157,26 @@ interface MksDao {
     @Query("SELECT COALESCE(SUM(valuePaise), 0) FROM stock_moves WHERE type = 'HOME_USE' AND createdAt >= :s AND createdAt < :e")
     fun observeHomeUse(s: Long, e: Long): Flow<Long>
 
-    @Query("SELECT COALESCE(SUM(totalPaise - creditPaise), 0) FROM bills WHERE status != 'CANCELLED' AND createdAt >= :s AND createdAt < :e")
+    /** money that came in for bills (cash + UPI); the part paid from வரவு is not new money */
+    @Query("SELECT COALESCE(SUM(totalPaise - creditPaise - fromVaravuPaise), 0) FROM bills WHERE status != 'CANCELLED' AND createdAt >= :s AND createdAt < :e")
     fun observeCashSales(s: Long, e: Long): Flow<Long>
+
+    /** வரவு cash: + kept in the drawer, − given back (for a supplier read it the other way) */
+    @Query(
+        "SELECT COALESCE(-SUM(l.amountPaise), 0) FROM ledger l JOIN parties p ON p.id = l.partyId " +
+            "WHERE p.type = :type AND l.type IN ('ADVANCE', 'REFUND') AND l.createdAt >= :s AND l.createdAt < :e"
+    )
+    fun observeVaravuCash(type: String, s: Long, e: Long): Flow<Long>
+
+    /** total of ledger rows of these kinds (signed as stored) */
+    @Query(
+        "SELECT COALESCE(SUM(l.amountPaise), 0) FROM ledger l JOIN parties p ON p.id = l.partyId " +
+            "WHERE p.type = :type AND l.type IN (:kinds) AND l.createdAt >= :s AND l.createdAt < :e"
+    )
+    fun observeLedgerSum(type: String, kinds: List<String>, s: Long, e: Long): Flow<Long>
+
+    @Query("SELECT * FROM ledger WHERE billId = :billId ORDER BY id")
+    suspend fun ledgerOfBill(billId: Long): List<LedgerEntry>
 
     @Query(
         "SELECT COALESCE(SUM(l.amountPaise), 0) FROM ledger l JOIN parties p ON p.id = l.partyId " +
