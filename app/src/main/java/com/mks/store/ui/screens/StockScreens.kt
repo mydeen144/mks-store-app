@@ -92,7 +92,8 @@ import kotlinx.coroutines.launch
 fun StockScreen(app: MksApp, s: AppSettings, nav: Nav, lowOnly: Boolean) {
     val mk = LocalMk.current
     val t = LocalTx.current
-    val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    val allP by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    val products = s.visible(allP)
     var filter by remember { mutableStateOf(if (lowOnly) 1 else 0) }
     var q by remember { mutableStateOf("") }
     var cat by remember { mutableStateOf<String?>(null) }
@@ -553,7 +554,8 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean
     val t = LocalTx.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    val allP by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    val products = s.visible(allP)
     // 0 = daily items, 1 = items with no price yet, 2 = all
     var mode by remember { mutableStateOf(if (missingOnly) 1 else 0) }
     val edits = remember { mutableStateMapOf<Long, String>() }

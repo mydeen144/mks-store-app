@@ -102,7 +102,8 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     val t = LocalTx.current
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    val allProducts by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    val products = remember(allProducts, s.showFruit) { s.visible(allProducts) }
     // how often each item was bought in the last 30 days: most-sold tiles come first
     val since = remember { System.currentTimeMillis() - 30L * 24 * 3600 * 1000 }
     val stats by rememberFlow(initial = emptyList<com.mks.store.data.ItemStat>()) { app.db.dao().observeItemStats(since, Long.MAX_VALUE) }
@@ -134,11 +135,11 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         makeLine(line.product, false, q, null, s.gramStep, line.sellRate)?.let { bill.lines[i] = it.copy(key = line.key) }
     }
     // 0 = voice, 1 = code, 2 = tiles; the last one used opens next time
-    var mode by remember { mutableStateOf(if (startVoice) 0 else when (s.raw["bill_mode"]) { "code" -> 1; "tiles" -> 2; else -> 0 }) }
+    var mode by remember { mutableStateOf(if (startVoice) 0 else when (s.raw["bill_mode"]) { "voice" -> 0; "code" -> 1; else -> 2 }) }
 
     // Items added before codes existed get one
     LaunchedEffect(products) {
-        if (products.any { it.code.isBlank() }) runCatching { app.repo.ensureCodes() }
+        if (allProducts.any { it.code.isBlank() }) runCatching { app.repo.ensureCodes() }
     }
 
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -391,14 +392,14 @@ private fun CodePad(products: List<Product>, modifier: Modifier, onPick: (Produc
                             Label(Fmt.rupees(sellRateOf(match)) + Fmt.rateUnit(match.unitType))
                         }
                         code != null -> Text(t("$code இல்ல", "No item $code"), color = mk.dangerText, fontSize = 15.sp)
-                        letter == null -> Label(t("எழுத்து தட்டுங்க (P V F G O)", "Tap a letter (P V F G O)"))
+                        letter == null -> Label(t("எழுத்து தட்டுங்க", "Tap a letter"))
                         else -> Label(t("எண் தட்டுங்க", "Type the number"))
                     }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            com.mks.store.domain.ItemCode.groups.forEach { g ->
+            com.mks.store.domain.ItemCode.groups.filter { com.mks.store.ui.Shelf.showFruit || it.letter != 'F' }.forEach { g ->
                 val sel = letter == g.letter
                 Column(
                     Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(16.dp)).background(if (sel) mk.primary else mk.primaryBg)
@@ -462,8 +463,9 @@ private fun TileGrid(
     Column(modifier) {
         androidx.compose.foundation.lazy.LazyRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { ChipBtn(t("⭐ அதிகம்", "⭐ Top"), selected = !picked) { picked = false } }
-            items(com.mks.store.domain.Catalog.categories.size) { i ->
-                val c = com.mks.store.domain.Catalog.categories[i]
+            val cats = com.mks.store.domain.Catalog.categories.filter { com.mks.store.ui.Shelf.showFruit || it != com.mks.store.domain.Catalog.FRUIT }
+            items(cats.size) { i ->
+                val c = cats[i]
                 ChipBtn(c, selected = picked && cat == c) { picked = true; cat = c }
             }
             item { ChipBtn(t("மற்றவை", "Others"), selected = picked && cat == "") { picked = true; cat = "" } }

@@ -215,8 +215,9 @@ fun CategoryChips(selected: String?, onSelect: (String?) -> Unit, modifier: Modi
     val t = LocalTx.current
     androidx.compose.foundation.lazy.LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item { ChipBtn(allLabel ?: t("எல்லாம்", "All"), selected = selected == null) { onSelect(null) } }
-        items(com.mks.store.domain.Catalog.categories.size) { i ->
-            val c = com.mks.store.domain.Catalog.categories[i]
+        val cats = com.mks.store.domain.Catalog.categories.filter { Shelf.showFruit || it != com.mks.store.domain.Catalog.FRUIT }
+        items(cats.size) { i ->
+            val c = cats[i]
             ChipBtn(c, selected = selected == c) { onSelect(c) }
         }
         item { ChipBtn(t("மற்றவை", "Others"), selected = selected == "") { onSelect("") } }

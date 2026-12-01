@@ -122,6 +122,11 @@ class Nav(private val stack: SnapshotStateList<Screen>) {
 }
 
 /** Voice typing language. Tamil by default, even when the screens are in English. */
+/** Read by small shared widgets (group chips) that do not get the settings passed in. */
+object Shelf {
+    var showFruit: Boolean = false
+}
+
 object VoiceLang {
     var code: String = "ta-IN"
 }
@@ -135,6 +140,10 @@ data class AppSettings(
     /** low-stock alert at this % of the stock after the last purchase */
     val lowPct: Int = com.mks.store.domain.StockLevel.DEFAULT_PCT
 ) {
+    /** Fruit is hidden until the owner turns it on */
+    val showFruit: Boolean get() = raw["show_fruit"] == "1"
+    fun visible(list: List<com.mks.store.data.Product>) =
+        if (showFruit) list else list.filter { it.category != com.mks.store.domain.Catalog.FRUIT }
     companion object {
         fun from(map: Map<String, String>) = AppSettings(
             ta = map["lang"] != "en",
@@ -143,7 +152,7 @@ data class AppSettings(
             gramStep = map["gram_step"]?.toLongOrNull() ?: 5L,
             raw = map,
             lowPct = map["low_pct"]?.toIntOrNull() ?: com.mks.store.domain.StockLevel.DEFAULT_PCT
-        )
+        ).also { Shelf.showFruit = map["show_fruit"] == "1" }
     }
 }
 
