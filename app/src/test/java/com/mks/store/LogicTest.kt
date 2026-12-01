@@ -3,6 +3,8 @@ package com.mks.store
 import com.mks.store.data.MarginType
 import com.mks.store.data.Product
 import com.mks.store.data.UnitType
+import com.mks.store.domain.ItemCode
+import com.mks.store.domain.Catalog
 import com.mks.store.domain.Fmt
 import com.mks.store.domain.Parse
 import com.mks.store.domain.Pricing
@@ -449,6 +451,29 @@ class LogicTest {
         assertEquals("Thai Amavasai", days[F.dayStart(2027, 2, 6)])
         assertEquals("Aadi Amavasai", days[F.dayStart(2027, 8, 2)])
         assertEquals("Pongal", days[F.dayStart(2027, 1, 15)])
+    }
+
+    @Test fun itemCodes() {
+        val veg = Catalog.VEG
+        val a = Product(id = 10, nameTa = "தக்காளி", nameEn = "Tomato", unitType = UnitType.WEIGHT, costPaise = 0, marginType = MarginType.PERCENT, marginValue = 0, category = veg)
+        val b = a.copy(id = 11, nameTa = "வெங்காயம்", nameEn = "Onion", code = "V01")
+        val c = a.copy(id = 12, nameTa = "அரிசி", nameEn = "Rice", category = Catalog.GRAIN)
+        val d = a.copy(id = 13, nameTa = "பால்", nameEn = "Milk", category = Catalog.MILK, code = "v1")
+        val e = a.copy(id = 14, nameTa = "x", nameEn = "x", category = "", code = "V01")
+        val got = ItemCode.assign(listOf(a, b, c, d, e))
+        // b keeps V01, a gets V02, rice G01, milk "v1" is cleaned to... P01 (V01 taken, so re-assigned), e clashes → O01
+        assertEquals("V02", got[10L])
+        assertEquals(null, got[11L])
+        assertEquals("G01", got[12L])
+        assertEquals("P01", got[13L])
+        assertEquals("O01", got[14L])
+        assertEquals("V07", ItemCode.normalize(" v 7 "))
+        assertEquals(null, ItemCode.normalize("X01"))
+        assertEquals("V03", ItemCode.next('V', listOf("V01", "V02", "G03")))
+        val withCode = listOf(b.copy(barcode = "8901234567890"))
+        assertEquals(11L, ItemCode.find("v1", withCode)?.id)
+        assertEquals(11L, ItemCode.find("8901234567890", withCode)?.id)
+        assertEquals("🍅", ItemCode.emojiOf(a))
     }
 
     @Test fun lowStockAt20Percent() {

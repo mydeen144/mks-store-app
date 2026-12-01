@@ -29,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -99,15 +101,24 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    // how often each item was bought in the last 30 days: most-sold tiles come first
+    val since = remember { System.currentTimeMillis() - 30L * 24 * 3600 * 1000 }
+    val stats by rememberFlow(initial = emptyList<com.mks.store.data.ItemStat>()) { app.db.dao().observeItemStats(since, Long.MAX_VALUE) }
 
     var query by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf<Product?>(null) }
     var voiceResults by remember { mutableStateOf<List<VoiceParser.Result>>(emptyList()) }
     var pickParty by remember { mutableStateOf(false) }
     var voiceStarted by remember { mutableStateOf(false) }
-    // null = show the bill; a group name = show that group's items to tap
-    var cat by remember { mutableStateOf<String?>(null) }
     var newItemName by remember { mutableStateOf<String?>(null) }
+    var showCart by remember { mutableStateOf(false) }
+    // 0 = voice, 1 = code, 2 = tiles; the last one used opens next time
+    var mode by remember { mutableStateOf(if (startVoice) 0 else when (s.raw["bill_mode"]) { "code" -> 1; "tiles" -> 2; else -> 0 }) }
+
+    // Items added before codes existed get one
+    LaunchedEffect(products) {
+        if (products.any { it.code.isBlank() }) runCatching { app.repo.ensureCodes() }
+    }
 
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
@@ -140,6 +151,32 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         }
     }
 
+    fun setMode(m: Int) {
+        mode = m
+        scope.launch { app.repo.put("bill_mode", listOf("voice", "code", "tiles")[m]) }
+    }
+
+    /** A counted item tapped on a tile: one more each tap. */
+    fun addOne(p: Product) {
+        val i = bill.lines.indexOfFirst { it.product.id == p.id && it.mode == EntryMode.QTY }
+        if (i >= 0) {
+            val old = bill.lines[i]
+            makeLine(p, false, old.qty + 1, null, s.gramStep)?.let { bill.lines[i] = it.copy(key = old.key) }
+        } else makeLine(p, false, 1, null, s.gramStep)?.let { bill.lines.add(it) }
+    }
+
+    fun scan() = com.mks.store.ui.Scan.barcode(ctx, t.ta) { code ->
+        val p = products.firstOrNull { it.barcode == code }
+        if (p != null) {
+            if (p.unitType == UnitType.PIECE && sellRateOf(p) > 0) {
+                addOne(p)
+                Toast.makeText(ctx, displayName(p, t.ta) + " +1", Toast.LENGTH_SHORT).show()
+            } else adding = p
+        } else {
+            Toast.makeText(ctx, t("இந்த barcode எந்த பொருளுக்கும் இல்ல. பொருள் மாற்று page-ல சேருங்க.", "Barcode not linked to any item. Add it on the item's edit page."), Toast.LENGTH_LONG).show()
+        }
+    }
+
     LaunchedEffect(startVoice, products) {
         if (startVoice && !voiceStarted && products.isNotEmpty()) {
             voiceStarted = true
@@ -164,82 +201,92 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
             }
         }
 
+        // Search: by name, by code (V01) or by barcode number
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { MkField(query, { query = it }, t("பொருள் தேடு", "Search item")) }
-            Spacer(Modifier.width(10.dp))
-            Box(
-                Modifier.size(56.dp).clip(CircleShape).background(mk.primary).bounceClick { listen() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.Mic, contentDescription = t("பேசு", "Speak"), tint = mk.onPrimary, modifier = Modifier.size(28.dp))
-            }
+            Box(Modifier.weight(1f)) { MkField(query, { query = it }, t("தேடு: பெயர் / Code", "Search: name / code")) }
+            Spacer(Modifier.width(8.dp))
+            IconBtn(Icons.Filled.QrCodeScanner, "Barcode", { scan() }, tint = mk.primary, bg = mk.primaryBg, size = 52.dp)
         }
         Spacer(Modifier.height(10.dp))
-        com.mks.store.ui.CategoryChips(
-            cat, { cat = it; query = "" },
-            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-            allLabel = t("பில் (${bill.lines.size})", "Bill (${bill.lines.size})")
-        )
+        if (query.isBlank()) {
+            Segmented(listOf("🎤 Voice", "🔢 Code", "⭐ Tiles"), mode, { setMode(it) }, Modifier.padding(horizontal = 16.dp))
+            Spacer(Modifier.height(10.dp))
+        }
 
-        if (query.isBlank() && cat != null) {
-            // Tap-to-add list for one shelf group
-            val inCat = products.filter { inCategory(it, cat) }
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(inCat, key = { it.id }) { p ->
-                    val rate = sellRateOf(p)
-                    MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = { adding = p }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(displayName(p, t.ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text(
-                                if (rate > 0) Fmt.rupees(rate) + Fmt.rateUnit(p.unitType) else t("விலை இல்ல", "No price"),
-                                color = if (rate > 0) mk.sub else mk.warningText, fontSize = 15.sp
-                            )
+        Box(Modifier.weight(1f)) {
+            when {
+                query.isNotBlank() -> {
+                    val byCode = com.mks.store.domain.ItemCode.find(query, products)
+                    val found = listOfNotNull(byCode) + VoiceParser.search(query, products).filter { it != byCode }
+                    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(found, key = { it.id }) { p ->
+                            MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = { adding = p }) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(com.mks.store.domain.ItemCode.emojiOf(p), fontSize = 24.sp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(displayName(p, t.ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                        Label(Fmt.rupees(sellRateOf(p)) + Fmt.rateUnit(p.unitType))
+                                    }
+                                    Text(p.code, color = mk.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        if (found.isEmpty()) item {
+                            EmptyState(t("கிடைக்கல", "Not found"), t("இந்த பொருள் Stock-ல இல்ல", "This item is not in Stock"))
+                            PillButton(t("\"$query\" புதுசா சேர்", "Add \"$query\" as new"), onClick = { newItemName = query }, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
-                if (inCat.isEmpty()) item { EmptyState(t("இந்த வகையில பொருள் இல்ல", "No items in this group"), " ") }
-            }
-        } else if (query.isNotBlank()) {
-            val found = VoiceParser.search(query, products)
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(found, key = { it.id }) { p ->
-                    MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = { adding = p }) {
-                        Text(displayName(p, t.ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Label(Fmt.rupees(sellRateOf(p)) + Fmt.rateUnit(p.unitType))
-                    }
-                }
-                if (found.isEmpty()) item {
-                    EmptyState(t("கிடைக்கல", "Not found"), t("இந்த பொருள் Stock-ல இல்ல", "This item is not in Stock"))
-                    PillButton(t("\"$query\" புதுசா சேர்", "Add \"$query\" as new"), onClick = { newItemName = query }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-        } else {
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (bill.lines.isEmpty()) {
+                mode == 1 -> CodePad(products, Modifier.fillMaxSize().padding(horizontal = 16.dp)) { adding = it }
+                mode == 2 -> TileGrid(products, stats, bill, Modifier.fillMaxSize(), onTap = { p ->
+                    if (p.unitType == UnitType.PIECE && sellRateOf(p) > 0) addOne(p) else adding = p
+                }, onLong = { adding = it })
+                else -> LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        EmptyState(
-                            t("பொருள் சேருங்க", "Add items"),
-                            t("தேடுங்க அல்லது mic தட்டி \"கால் கிலோ பருப்பு\" மாதிரி சொல்லுங்க", "Search, or tap the mic and say \"quarter kg dal\"")
-                        )
+                        MkCard(Modifier.fillMaxWidth(), color = mk.primary, shape = RoundedCornerShape(24.dp), onClick = { listen() }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(52.dp).clip(CircleShape).background(mk.onPrimary), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Mic, contentDescription = null, tint = mk.primary, modifier = Modifier.size(28.dp))
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column {
+                                    Text(t("தட்டி பேசுங்க", "Tap and speak"), color = mk.onPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                                    Text(t("\"கால் கிலோ பருப்பு, 2 பால்\"", "\"quarter kg dal, 2 milk\""), color = mk.onPrimary, fontSize = 13.sp)
+                                }
+                            }
+                        }
                     }
-                }
-                items(bill.lines, key = { it.key }) { line ->
-                    CartRow(line, t.ta, Modifier.animateItem()) { bill.lines.remove(line) }
+                    items(bill.lines, key = { it.key }) { line ->
+                        CartRow(line, t.ta, Modifier.animateItem()) { bill.lines.remove(line) }
+                    }
                 }
             }
         }
 
-        // Bottom total bar
+        // Bottom total bar; tap the left side to see the bill
         Row(
-            Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(32.dp)).background(mk.card).padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(32.dp)).background(mk.card).padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f)) {
-                Label(t("${bill.lines.size} பொருள் · மொத்தம்", "${bill.lines.size} items · total"))
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).bounceClick(enabled = bill.lines.isNotEmpty()) { showCart = true }.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Label(t("🧾 ${bill.lines.size} பொருள் · பார்க்க தட்டு", "🧾 ${bill.lines.size} items · tap to see"))
                 Text(Fmt.rupees(Pricing.roundBill(bill.subtotal, s.roundStep)), color = mk.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             }
             PillButton(t("பணம் வாங்கு", "Take payment"), onClick = { nav.go(Screen.Payment) }, enabled = bill.lines.isNotEmpty(), height = 60.dp)
         }
+    }
+
+    if (showCart) {
+        MkDialog({ showCart = false }) {
+            DialogTitle(t("பில் (${bill.lines.size})", "Bill (${bill.lines.size})"))
+            LazyColumn(Modifier.height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(bill.lines, key = { it.key }) { line -> CartRow(line, t.ta, Modifier) { bill.lines.remove(line) } }
+            }
+            Spacer(Modifier.height(10.dp))
+            PillButton(t("சரி", "OK"), onClick = { showCart = false }, modifier = Modifier.fillMaxWidth())
+        }
+        LaunchedEffect(bill.lines.size) { if (bill.lines.isEmpty()) showCart = false }
     }
 
     // An item with no price yet: ask the price first, then add as usual
@@ -281,6 +328,142 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
 
     if (pickParty) {
         PartyPickerDialog(app, PartyType.CUSTOMER, onPick = { bill.party = it; pickParty = false }, onDismiss = { pickParty = false })
+    }
+}
+
+/** Letter + number pad: P V F G O, then 0–9. "V" "0" "1" → tomato. */
+@Composable
+private fun CodePad(products: List<Product>, modifier: Modifier, onPick: (Product) -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    var letter by remember { mutableStateOf<Char?>(null) }
+    var digits by remember { mutableStateOf("") }
+    val code = letter?.let { l -> digits.toIntOrNull()?.takeIf { it > 0 }?.let { com.mks.store.domain.ItemCode.format(l, it) } }
+    val match = code?.let { c -> products.firstOrNull { it.code == c } }
+
+    fun ok() {
+        val p = match ?: return
+        onPick(p); letter = null; digits = ""
+    }
+
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // What has been typed and what it finds
+        MkCard(Modifier.fillMaxWidth(), padding = 12.dp, shape = RoundedCornerShape(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text((letter?.toString() ?: "_") + " " + digits.ifEmpty { "__" }, color = mk.primary, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(96.dp))
+                Column(Modifier.weight(1f)) {
+                    when {
+                        match != null -> {
+                            Text(com.mks.store.domain.ItemCode.emojiOf(match) + " " + displayName(match, t.ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Label(Fmt.rupees(sellRateOf(match)) + Fmt.rateUnit(match.unitType))
+                        }
+                        code != null -> Text(t("$code இல்ல", "No item $code"), color = mk.dangerText, fontSize = 15.sp)
+                        letter == null -> Label(t("எழுத்து தட்டுங்க (P V F G O)", "Tap a letter (P V F G O)"))
+                        else -> Label(t("எண் தட்டுங்க", "Type the number"))
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            com.mks.store.domain.ItemCode.groups.forEach { g ->
+                val sel = letter == g.letter
+                Column(
+                    Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(16.dp)).background(if (sel) mk.primary else mk.primaryBg)
+                        .bounceClick { letter = g.letter; digits = "" },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                ) {
+                    Text(g.letter.toString(), color = if (sel) mk.onPrimary else mk.primary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(if (t.ta) g.ta else g.en, color = if (sel) mk.onPrimary else mk.primary, fontSize = 10.sp, maxLines = 1)
+                }
+            }
+        }
+        val keys = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "OK"))
+        keys.forEach { row ->
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { k ->
+                    val isOk = k == "OK"
+                    val enabled = !isOk || match != null
+                    Box(
+                        Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(16.dp))
+                            .background(if (isOk) (if (enabled) mk.primary else mk.card2) else mk.card)
+                            .bounceClick(enabled = enabled) {
+                                when (k) {
+                                    "⌫" -> if (digits.isNotEmpty()) digits = digits.dropLast(1) else letter = null
+                                    "OK" -> ok()
+                                    else -> if (letter != null && digits.length < 3) digits += k
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (isOk) t("சேர்", "Add") else k, color = if (isOk) (if (enabled) mk.onPrimary else mk.sub) else mk.text, fontSize = if (isOk) 18.sp else 24.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Big picture buttons: most-sold first, or one shelf group. Counted items go +1 per tap. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TileGrid(
+    products: List<Product>,
+    stats: List<com.mks.store.data.ItemStat>,
+    bill: BillingState,
+    modifier: Modifier,
+    onTap: (Product) -> Unit,
+    onLong: (Product) -> Unit
+) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    // null = most sold, else a shelf group ("" = others)
+    var cat by remember { mutableStateOf<String?>(null) }
+    var picked by remember { mutableStateOf(false) }
+    val sold = remember(stats) { stats.associate { it.productId to it.bills } }
+    val shown = remember(products, sold, cat, picked) {
+        if (!picked) {
+            val top = products.filter { (sold[it.id] ?: 0) > 0 }.sortedByDescending { sold[it.id] ?: 0 }.take(24)
+            if (top.size >= 12) top else top + products.filter { it !in top }.sortedBy { it.code }.take(24 - top.size)
+        } else products.filter { inCategory(it, cat) }.sortedBy { it.code }
+    }
+    Column(modifier) {
+        androidx.compose.foundation.lazy.LazyRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { ChipBtn(t("⭐ அதிகம்", "⭐ Top"), selected = !picked) { picked = false } }
+            items(com.mks.store.domain.Catalog.categories.size) { i ->
+                val c = com.mks.store.domain.Catalog.categories[i]
+                ChipBtn(c, selected = picked && cat == c) { picked = true; cat = c }
+            }
+            item { ChipBtn(t("மற்றவை", "Others"), selected = picked && cat == "") { picked = true; cat = "" } }
+        }
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+            columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(104.dp),
+            modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(shown.size, key = { shown[it].id }) { i ->
+                val p = shown[i]
+                val rate = sellRateOf(p)
+                val inBill = bill.lines.filter { it.product.id == p.id }
+                val count = if (p.unitType == UnitType.PIECE) inBill.sumOf { it.qty } else inBill.size.toLong()
+                Box(
+                    Modifier.height(112.dp).clip(RoundedCornerShape(20.dp)).background(if (inBill.isNotEmpty()) mk.primaryBg else mk.card)
+                        .combinedClickable(onClick = { onTap(p) }, onLongClick = { onLong(p) })
+                ) {
+                    Column(Modifier.fillMaxSize().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Text(com.mks.store.domain.ItemCode.emojiOf(p), fontSize = 30.sp)
+                        Text(displayName(p, t.ta), color = mk.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (rate > 0) Fmt.rupees(rate) + Fmt.rateUnit(p.unitType) else t("விலை இல்ல", "No price"), color = if (rate > 0) mk.sub else mk.warningText, fontSize = 12.sp, maxLines = 1)
+                    }
+                    Text(p.code, color = mk.sub, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
+                    if (count > 0) {
+                        Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(24.dp).clip(CircleShape).background(mk.primary), contentAlignment = Alignment.Center) {
+                            Text(count.toString(), color = mk.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -204,6 +204,13 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 Segmented(opts.map { "$it%" }, opts.indexOf(s.lowPct).let { if (it < 0) 2 else it }, { i -> scope.launch { app.putSetting("low_pct", opts[i].toString()) } })
             }
 
+            if (group == 1) Section(t("பில் போடும் முறை", "How to add items")) {
+                Label(t("பில் page திறந்ததும் இது வரும். பில் page-லயும் மாத்தலாம்.", "The bill page opens with this. You can switch there too."))
+                Spacer(Modifier.height(6.dp))
+                val modes = listOf("voice", "code", "tiles")
+                Segmented(listOf("🎤 Voice", "🔢 Code", "⭐ Tiles"), modes.indexOf(s.raw["bill_mode"] ?: "voice").coerceAtLeast(0), { i -> scope.launch { app.putSetting("bill_mode", modes[i]) } })
+            }
+
             if (group == 2) Section(t("Day Out report அனுப்ப", "Send Day Out report to")) {
                 MkField(ownerPhone, { ownerPhone = it.filter { c -> c.isDigit() || c == '+' }.take(13) }, t("உங்க WhatsApp நம்பர்", "Your WhatsApp number"), keyboard = KeyboardType.Phone)
                 Spacer(Modifier.height(8.dp))

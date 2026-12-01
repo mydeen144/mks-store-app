@@ -29,6 +29,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
+import com.mks.store.ui.ListPdf
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -104,10 +107,22 @@ fun StockScreen(app: MksApp, s: AppSettings, nav: Nav, lowOnly: Boolean) {
             }
         }
         .filter { inCategory(it, cat) }
-        .let { if (q.isBlank()) it else VoiceParser.search(q, it, 300) }
+        .let { list ->
+            if (q.isBlank()) list
+            else {
+                val byCode = com.mks.store.domain.ItemCode.find(q, list)
+                listOfNotNull(byCode) + VoiceParser.search(q, list, 300).filter { it != byCode }
+            }
+        }
+    val stockCtx = androidx.compose.ui.platform.LocalContext.current
 
     Column(Modifier.fillMaxSize()) {
         Header("Stock") {
+            IconBtn(Icons.Filled.Print, t("Code list", "Code list"), {
+                val f = ListPdf.write(stockCtx, "MKS_codes", codeListText(products, t.ta))
+                ListPdf.share(stockCtx, f)
+            }, tint = mk.primary, bg = mk.primaryBg)
+            Spacer(Modifier.width(8.dp))
             IconBtn(Icons.Filled.Add, t("பொருள் சேர்", "Add item"), { nav.go(Screen.ProductEdit(null)) }, tint = mk.onPrimary, bg = mk.primary)
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -164,6 +179,11 @@ private fun StockRow(p: Product, ta: Boolean, modifier: Modifier, pct: Int = com
 
     MkCard(modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(22.dp), onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (p.code.isNotBlank()) {
+                Text(p.code, color = mk.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(mk.primaryBg).padding(horizontal = 6.dp, vertical = 2.dp))
+                Spacer(Modifier.width(8.dp))
+            }
             Text(displayName(p, ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 Fmt.qty(p.currentStock, p.unitType), fontSize = 16.sp, fontWeight = FontWeight.Bold,
@@ -210,6 +230,10 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     var confirmDelete by remember { mutableStateOf(false) }
     var lotDialog by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var emoji by remember { mutableStateOf("") }
+    var barcode by remember { mutableStateOf("") }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
 
     val factor = if (unit == UnitType.PIECE) 1L else 1000L
 
@@ -282,6 +306,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 stock = java.math.BigDecimal.valueOf(p.currentStock).divide(java.math.BigDecimal.valueOf(f)).stripTrailingZeros().toPlainString()
                 daily = p.isDaily
                 category = p.category
+                code = p.code; emoji = p.emoji; barcode = p.barcode
             }
             loaded = true
         }
@@ -331,11 +356,20 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             unitType = unit, costPaise = costP,
             marginType = if (marginPercent) MarginType.PERCENT else MarginType.FIXED, marginValue = marginV,
             minStock = minV, currentStock = base?.currentStock ?: 0L, isDaily = daily, isActive = true,
-            category = category
+            category = category,
+            code = code, emoji = emoji, barcode = barcode.filter { it.isLetterOrDigit() }
         )
         scope.launch {
             try {
-                app.repo.saveProduct(p, stockV)
+                val others = app.db.dao().allProducts().filter { it.id != p.id }
+                val c = com.mks.store.domain.ItemCode.normalize(code)
+                if (code.isNotBlank() && c == null) { error = t("Code இப்படி இருக்கணும்: V01, G12", "Code should look like V01, G12"); return@launch }
+                if (c != null && others.any { it.code == c }) { error = t("$c வேற பொருளுக்கு இருக்கு", "$c is used by another item"); return@launch }
+                val bc = p.barcode
+                if (bc.isNotEmpty()) others.firstOrNull { it.barcode == bc }?.let { o ->
+                    error = t("இந்த barcode ${displayName(o, true)}-க்கு இருக்கு", "This barcode belongs to ${o.nameEn.ifBlank { o.nameTa }}"); return@launch
+                }
+                app.repo.saveProduct(p.copy(code = c ?: (original?.code ?: "")), stockV)
                 nav.back()
             } catch (e: Exception) {
                 error = e.message ?: "Error"
@@ -446,6 +480,24 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 MkField(aliases, { aliases = it }, t("வேறு பெயர்கள் (comma போட்டு)", "Other names, comma separated"), singleLine = false)
                 Label(t("வகை", "Group"))
                 com.mks.store.ui.CategoryChips(category.takeIf { it.isNotEmpty() } ?: "", { category = it ?: "" })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    MkField(code, { code = it.uppercase().take(4) }, t("பில் Code (V01)", "Bill code (V01)"), modifier = Modifier.weight(1f))
+                    MkField(barcode, { barcode = it.filter { ch -> ch.isLetterOrDigit() } }, "Barcode", keyboard = KeyboardType.Number, modifier = Modifier.weight(1.4f))
+                    IconBtn(Icons.Filled.QrCodeScanner, "Scan", { com.mks.store.ui.Scan.barcode(ctx, t.ta) { barcode = it } }, tint = mk.primary, bg = mk.primaryBg)
+                }
+                if (id == null && code.isBlank()) Label(t("Code போடலைன்னா app தானா கொடுக்கும்", "Leave code empty and the app picks one"))
+                Label(t("Tile படம்", "Tile picture"))
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(EMOJIS.size) { i ->
+                        val e = EMOJIS[i]
+                        val sel = e == emoji || (i == 0 && emoji.isBlank())
+                        Box(
+                            Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(if (sel) mk.primaryBg else mk.card)
+                                .clickable { emoji = if (i == 0) "" else e },
+                            contentAlignment = Alignment.Center
+                        ) { Text(if (i == 0) "Auto" else e, fontSize = if (i == 0) 11.sp else 22.sp, color = mk.text) }
+                    }
+                }
                 Label(t("லாபம் எப்படி போடணும்?", "Set margin as"))
                 Segmented(listOf(t("% லாபம்", "% Margin"), t("₹ லாபம்", "₹ Margin"), t("விக்கிற விலை", "Sell price")), marginMode, { marginMode = it; margin = "" })
                 ChipBtn(t("மொத்த விலையில இருந்து கணக்கு", "Work out from lot price")) { lotDialog = true }
@@ -913,6 +965,26 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav, waste: Boolean = false)
     }
     if (pick) ProductPickerDialog(app, onPick = { product = it; pick = false; qty = "" }, onDismiss = { pick = false })
 }
+
+/** Printable code list, grouped by letter: "V01  தக்காளி  ₹30/kg". */
+fun codeListText(products: List<Product>, ta: Boolean): String {
+    val sb = StringBuilder(if (ta) "MKS Store — பொருள் Code list" else "MKS Store — Item codes").append('\n')
+    for (g in com.mks.store.domain.ItemCode.groups) {
+        val items = products.filter { it.isActive && it.code.firstOrNull() == g.letter }.sortedBy { it.code.substring(1).toIntOrNull() ?: 0 }
+        if (items.isEmpty()) continue
+        sb.append('\n').append("${g.letter} — ").append(if (ta) g.ta else g.en).append('\n')
+        for (p in items) {
+            val rate = sellRateOf(p)
+            sb.append("   ").append(p.code).append("    ").append(displayName(p, ta))
+            if (rate > 0) sb.append("    ").append(Fmt.rupees(rate)).append(Fmt.rateUnit(p.unitType))
+            sb.append('\n')
+        }
+    }
+    return sb.toString().trimEnd()
+}
+
+private val EMOJIS = listOf("", "🍅", "🧅", "🥔", "🥕", "🍆", "🌶", "🧄", "🥒", "🥬", "🫛", "🥥", "🍋", "🍌", "🍎", "🍊", "🍇", "🥭",
+    "🥛", "🥣", "🧈", "🥚", "🍚", "🫘", "🌾", "🫓", "🫗", "🍬", "🧂", "🍵", "☕", "🍪", "🍞", "🧼", "🧴", "🏠", "📦")
 
 /** null = every item, "" = items outside the default groups, else that group. */
 fun inCategory(p: Product, cat: String?): Boolean = when (cat) {

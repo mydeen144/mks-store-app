@@ -87,7 +87,16 @@ data class Product(
     val category: String = "",
     /** stock right after the last purchase / count: the low-stock % is measured against this */
     @ColumnInfo(defaultValue = "0")
-    val fullStock: Long = 0
+    val fullStock: Long = 0,
+    /** short billing code, e.g. "V01" */
+    @ColumnInfo(defaultValue = "")
+    val code: String = "",
+    /** picture on the billing tile; "" = guess from the name */
+    @ColumnInfo(defaultValue = "")
+    val emoji: String = "",
+    /** packet barcode, digits */
+    @ColumnInfo(defaultValue = "")
+    val barcode: String = ""
 )
 
 @Entity(tableName = "price_history", indices = [Index("productId")])

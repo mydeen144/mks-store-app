@@ -196,6 +196,7 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
             app.repo.seedDefaults(com.mks.store.domain.Catalog.products())
             app.repo.put("seed_v1", "1")
         }
+        runCatching { app.repo.ensureCodes() }
     }
     // Start page: first-time setup, else Day In when today isn't started yet
     LaunchedEffect(Unit) {

@@ -42,7 +42,10 @@ class Repo(private val db: AppDatabase) {
     suspend fun saveProduct(input: Product, stockValue: Long?): Long = db.withTransaction {
         val t = now()
         if (input.id == 0L) {
-            val id = dao.insertProduct(input.copy(currentStock = 0, updatedAt = t))
+            val codes = dao.allProducts().map { it.code }
+            val code = com.mks.store.domain.ItemCode.normalize(input.code)?.takeIf { it !in codes }
+                ?: com.mks.store.domain.ItemCode.next(com.mks.store.domain.ItemCode.letterOf(input.category), codes)
+            val id = dao.insertProduct(input.copy(currentStock = 0, updatedAt = t, code = code))
             dao.insertPrice(PriceHistory(productId = id, costPaise = input.costPaise, createdAt = t))
             if (stockValue != null && stockValue != 0L) {
                 dao.insertMove(StockMove(productId = id, qtyChange = stockValue, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t))
@@ -81,6 +84,11 @@ class Repo(private val db: AppDatabase) {
             added++
         }
         added
+    }
+
+    /** Gives every item without one a short billing code (V01, G12 …). */
+    suspend fun ensureCodes() = db.withTransaction {
+        for ((id, code) in com.mks.store.domain.ItemCode.assign(dao.allProducts())) dao.setCode(id, code)
     }
 
     /** Remembers another name for an item, e.g. what the voice heard when the owner picked it. */

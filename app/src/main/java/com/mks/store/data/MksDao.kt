@@ -297,6 +297,9 @@ interface MksDao {
     @Query("SELECT * FROM products")
     suspend fun allProducts(): List<Product>
 
+    @Query("UPDATE products SET code = :code WHERE id = :id")
+    suspend fun setCode(id: Long, code: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putSpecialDay(d: SpecialDay)
 
