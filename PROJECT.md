@@ -3,7 +3,7 @@ Goal: Billing, stock, credit and daily-report app for his akka's grocery shop (M
 Users: His sister (shop owner) on Redmi 10 / Redmi Note 10; later maybe a second phone (family/staff).
 Stack: Android, Kotlin, Jetpack Compose (BOM 2024.12.01), Room 2.6.1, minSdk 26, compileSdk 35.
 Repo / live link: github.com/mydeen144/mks-store-app (public, APK releases + auto-update). Old repo mydeen144/MKS-store- stays private.
-Build: GitHub Actions `.github/workflows/build.yml` runs on every push to main → signed APK release → app auto-updates. versionName = 1.<build number>.
+Build: GitHub Actions `.github/workflows/build.yml` runs on every push to main → signed APK release → app auto-updates. versionName = 1.<build number>. Changes only to *.md or .github/ do not trigger a build (run it manually from Actions if needed).
 
 ## Requirements
 - Everything free: no paid server, one phone, Google Drive backup, data stays on phone.
