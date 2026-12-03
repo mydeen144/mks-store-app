@@ -53,7 +53,7 @@ object Backup {
 
     suspend fun export(app: MksApp, uri: Uri, password: String) = withContext(Dispatchers.IO) {
         app.db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
-        val bytes = app.getDatabasePath(AppDatabase.NAME).readBytes()
+        val bytes = app.getDatabasePath(AppDatabase.fileName(app)).readBytes()
         val enc = encrypt(bytes, password)
         val out = try {
             app.contentResolver.openOutputStream(uri, "wt")
@@ -77,7 +77,7 @@ object Backup {
 
     /** Puts [plain] (a whole database file) in place of the current one. Restart the app afterwards. */
     suspend fun replaceDatabase(app: MksApp, plain: ByteArray) = withContext(Dispatchers.IO) {
-        val dbFile = app.getDatabasePath(AppDatabase.NAME)
+        val dbFile = app.getDatabasePath(AppDatabase.fileName(app))
         val tmp = File(dbFile.parentFile, "restore.tmp")
         tmp.writeBytes(plain)
         app.db.close()
@@ -91,6 +91,7 @@ object Backup {
 
     /** Runs once a day when the app is opened, if a backup place and password were set. */
     suspend fun autoBackup(app: MksApp) {
+        if (com.mks.store.TestMode.on(app)) return
         val dao = app.db.dao()
         val uriText = dao.setting("backup_uri")?.takeIf { it.isNotBlank() } ?: return
         val last = dao.setting("last_backup")?.toLongOrNull() ?: 0L

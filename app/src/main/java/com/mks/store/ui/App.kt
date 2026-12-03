@@ -12,6 +12,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -178,12 +182,24 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit, openTarget: Stri
                 val settings = remember(list) { AppSettings.from(list.associate { it.k to it.v }) }
                 VoiceLang.code = if (settings.raw["voice_lang"] == "en") "en-IN" else "ta-IN"
                 CompositionLocalProvider(LocalTx provides Tx(settings.ta)) {
-                    var splash by remember { mutableStateOf(true) }
-                    Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+                    // The opening animation: first open of the day only
+                    val todayKey = remember { com.mks.store.domain.Days.today().first.toString() }
+                    var splash by remember { mutableStateOf(settings.raw["splash_day"] != todayKey) }
+                    LaunchedEffect(Unit) { if (splash) app.repo.put("splash_day", todayKey) }
+                    val testing = remember { com.mks.store.TestMode.on(app) }
+                    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+                    if (testing) Text(
+                        if (settings.ta) "🧪 TEST MODE · உண்மையான கணக்கு இல்ல" else "🧪 TEST MODE · not the real accounts",
+                        color = androidx.compose.ui.graphics.Color(0xFF3D2E00), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFFFFD54F)).padding(vertical = 4.dp)
+                    )
+                    Box(Modifier.fillMaxSize()) {
                         if (locked) LockScreen(app, onUnlock) else MainNav(app, settings, openTarget, onOpened)
                         if (!locked) UndoBar()
                         if (splash) SplashOverlay { splash = false }
                         if (!splash) CrashReport(app)
+                    }
                     }
                 }
             }
@@ -206,13 +222,16 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
             app.repo.put("seed_v1", "1")
         }
         runCatching { app.repo.ensureCodes() }
+        if (com.mks.store.TestMode.on(app) && app.db.dao().setting("test_filled") != "1") {
+            runCatching { app.repo.fillTestData(); app.repo.put("test_filled", "1") }
+        }
     }
     // Start page: first-time setup, else Day In when today isn't started yet
     LaunchedEffect(Unit) {
         val dao = app.db.dao()
         val today = com.mks.store.domain.Days.today().first
         when {
-            dao.setting("setup_done") == null -> nav.resetTo(listOf(Screen.Setup))
+            dao.setting("setup_done") == null && !com.mks.store.TestMode.on(app) -> nav.resetTo(listOf(Screen.Setup))
             dao.dayClose(today) == null -> nav.resetTo(listOf(Screen.DayIn))
         }
     }

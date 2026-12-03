@@ -145,6 +145,7 @@ object Drive {
  */
 object DailyExport {
     suspend fun run(app: MksApp, day: Long, ta: Boolean, counted: Long? = null): String? = withContext(Dispatchers.IO) {
+        if (com.mks.store.TestMode.on(app)) return@withContext null
         val dao = app.db.dao()
         val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).format(java.util.Date(day))
         val files = ArrayList<Triple<String, String, ByteArray>>()
@@ -159,7 +160,7 @@ object DailyExport {
             val pwd = app.secure.backupPassword()
             if (pwd != null) {
                 app.db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
-                val enc = Backup.encrypt(app.getDatabasePath(AppDatabase.NAME).readBytes(), pwd)
+                val enc = Backup.encrypt(app.getDatabasePath(AppDatabase.fileName(app)).readBytes(), pwd)
                 files.add(Triple("MKS_backup_$date.mksb", "application/octet-stream", enc))
             } else problem = "no backup password"
         } catch (e: Exception) {

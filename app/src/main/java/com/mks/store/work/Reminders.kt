@@ -48,23 +48,48 @@ object Reminders {
     private const val DAY_IN_MIN = 6 * 60
     private const val DAY_OUT_MIN = 22 * 60 + 30
 
-    /** Sets the next check: the next :00 / :30 from 6:00 to 23:30; after that, 6:00 next morning. */
+    /**
+     * Sets only the next alarm that can matter (saves battery):
+     * 6:00 → every 30 min only while Day In is missing → 22:30 and every 30 min only while the day is open
+     * → 23:25 night save if not done → 6:00 next morning. Leave days and test mode: next morning only / nothing.
+     */
     fun schedule(ctx: Context) {
-        val now = Calendar.getInstance()
-        val next = now.clone() as Calendar
-        next.set(Calendar.SECOND, 0); next.set(Calendar.MILLISECOND, 0)
-        val mins = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
-        val slot = (mins / 30 + 1) * 30
-        when {
-            mins < DAY_IN_MIN -> { next.set(Calendar.HOUR_OF_DAY, 6); next.set(Calendar.MINUTE, 0) }
-            slot >= 24 * 60 -> { next.add(Calendar.DAY_OF_YEAR, 1); next.set(Calendar.HOUR_OF_DAY, 6); next.set(Calendar.MINUTE, 0) }
-            else -> { next.set(Calendar.HOUR_OF_DAY, slot / 60); next.set(Calendar.MINUTE, slot % 60) }
-        }
+        val app = ctx.applicationContext as? MksApp ?: return
+        app.appScope.launch { runCatching { scheduleNow(ctx) } }
+    }
+
+    suspend fun scheduleNow(ctx: Context) {
         val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         val pi = PendingIntent.getBroadcast(
             ctx, 1, Intent(ctx, ReminderReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        if (com.mks.store.TestMode.on(ctx)) { am.cancel(pi); return }
+        val dao = (ctx.applicationContext as MksApp).db.dao()
+        val (today, _) = Days.today()
+        val row = dao.dayClose(today)
+        val exported = dao.setting("export_day") == today.toString()
+        val now = Calendar.getInstance()
+        val mins = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val nextSlot = (mins / 30 + 1) * 30
+        val save = 23 * 60 + 25
+        val last = 23 * 60 + 30
+
+        val target: Int? = when {
+            mins < DAY_IN_MIN -> DAY_IN_MIN
+            row?.leave == true -> null
+            row == null -> nextSlot.takeIf { it <= last }
+            row.closedAt == null -> if (mins < DAY_OUT_MIN) DAY_OUT_MIN else nextSlot.takeIf { it <= last }
+            else -> null
+        }.let { t -> if (!exported && row?.leave != true && mins < save && (t == null || t > save)) save else t }
+
+        val next = now.clone() as Calendar
+        next.set(Calendar.SECOND, 0); next.set(Calendar.MILLISECOND, 0)
+        if (target == null) {
+            next.add(Calendar.DAY_OF_YEAR, 1); next.set(Calendar.HOUR_OF_DAY, 6); next.set(Calendar.MINUTE, 0)
+        } else {
+            next.set(Calendar.HOUR_OF_DAY, target / 60); next.set(Calendar.MINUTE, target % 60)
+        }
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.timeInMillis, pi)
     }
 
@@ -101,6 +126,7 @@ object Reminders {
 
     /** Runs on each alarm: decides what (if anything) to show, then sets the next alarm. */
     suspend fun check(ctx: Context) {
+        if (com.mks.store.TestMode.on(ctx)) return
         val app = ctx.applicationContext as MksApp
         val dao = app.db.dao()
         val ta = dao.setting("lang") != "en"
@@ -150,7 +176,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try { Reminders.check(context) } catch (_: Exception) { } finally {
-                Reminders.schedule(context)
+                try { Reminders.scheduleNow(context) } catch (_: Exception) { }
                 pending.finish()
             }
         }

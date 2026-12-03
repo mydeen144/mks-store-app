@@ -137,6 +137,19 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
         t("🔒  பாதுகாப்பு & Update", "🔒  Security & update")
     )
     androidx.activity.compose.BackHandler(enabled = group >= 0) { group = -1 }
+    var askTest by remember { mutableStateOf(false) }
+    if (askTest) {
+        val testing = com.mks.store.TestMode.on(ctx)
+        com.mks.store.ui.MkDialog({ askTest = false }) {
+            com.mks.store.ui.DialogTitle(if (testing) t("உண்மையான கணக்குக்கு திரும்பவா?", "Back to the real accounts?") else t("Test mode on பண்ணவா?", "Turn on test mode?"))
+            Text(t("App ஒரு தடவை மூடி திறக்கும்.", "The app will restart once."), color = mk.sub, fontSize = 15.sp)
+            Spacer(Modifier.height(12.dp))
+            PillButton(t("சரி", "OK"), onClick = {
+                com.mks.store.TestMode.set(ctx, !testing)
+                com.mks.store.security.Backup.restartApp(ctx)
+            }, modifier = Modifier.fillMaxWidth())
+        }
+    }
 
     val lastBackup = s.raw["last_backup"]?.toLongOrNull()
     val backupUri = s.raw["backup_uri"]?.takeIf { it.isNotBlank() }
@@ -371,6 +384,25 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 PillButton(t("📤 Data கொடு", "📤 Give data"), onClick = { giveDialog = true }, height = 52.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 PillButton(t("📥 Data வாங்கு", "📥 Take data"), onClick = { takeData() }, color = mk.primaryBg, textColor = mk.primary, height = 52.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+            }
+
+            if (group == 3) Section("🧪 Test mode") {
+                val testing = com.mks.store.TestMode.on(ctx)
+                Label(t("Test mode-ல தனி practice data. விலை, stock தானா வரும். உண்மையான கணக்கு, backup, notification எதையும் தொடாது.",
+                    "Test mode uses separate practice data with prices and stock filled in. Real accounts, backup and reminders are untouched."))
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (testing) t("இப்போ Test mode-ல இருக்கு", "Test mode is on") else t("Test mode on பண்ணு", "Turn on test mode"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = testing, onCheckedChange = { askTest = true })
+                }
+                if (!testing && ctx.getDatabasePath(com.mks.store.data.AppDatabase.TEST_NAME).exists()) {
+                    Spacer(Modifier.height(8.dp))
+                    PillButton(t("Test data அழி", "Delete test data"), onClick = {
+                        ctx.deleteDatabase(com.mks.store.data.AppDatabase.TEST_NAME)
+                        android.widget.Toast.makeText(ctx, t("Test data அழிஞ்சது", "Test data deleted"), android.widget.Toast.LENGTH_SHORT).show()
+                        group = -1; group = 3
+                    }, color = mk.dangerBg, textColor = mk.dangerText, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+                }
             }
 
             if (group == 3) Section(t("App update", "App update")) {

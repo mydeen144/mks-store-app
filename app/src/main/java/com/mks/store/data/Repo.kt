@@ -1,5 +1,7 @@
 package com.mks.store.data
 
+import kotlinx.coroutines.flow.first
+
 import androidx.room.withTransaction
 import com.mks.store.domain.Pricing
 import java.util.concurrent.atomic.AtomicLong
@@ -100,6 +102,35 @@ class Repo(private val db: AppDatabase) {
         if (a.lowercase() in existing) return@withTransaction
         val merged = (p.aliases.split(',').map { it.trim() }.filter { it.isNotEmpty() } + a).joinToString(",")
         dao.updateProduct(p.copy(aliases = merged, updatedAt = now()))
+    }
+
+    /** Test mode only: a price and some stock for every item without one, and a few customers. */
+    suspend fun fillTestData() = db.withTransaction {
+        val t = now()
+        for (p in dao.allProducts()) {
+            if (com.mks.store.ui.screens.sellRateOf(p) <= 0L) {
+                val sell = when (p.category) {
+                    com.mks.store.domain.Catalog.VEG -> 4000L; com.mks.store.domain.Catalog.FRUIT -> 8000L
+                    com.mks.store.domain.Catalog.MILK -> 3000L; com.mks.store.domain.Catalog.GRAIN -> 6000L
+                    com.mks.store.domain.Catalog.FLOUR -> 5000L; com.mks.store.domain.Catalog.OIL -> 16000L
+                    com.mks.store.domain.Catalog.SPICE -> 30000L; com.mks.store.domain.Catalog.SUGAR -> 4500L
+                    com.mks.store.domain.Catalog.TEA -> 40000L; com.mks.store.domain.Catalog.SNACK -> 2000L
+                    else -> 5000L
+                }
+                val cost = sell * 85 / 100
+                dao.setCost(p.id, cost, t)
+                dao.setMargin(p.id, MarginType.FIXED, sell - cost, t)
+            }
+            if (p.currentStock <= 0L) {
+                dao.addStock(p.id, if (p.unitType == UnitType.PIECE) 20L else 10_000L, t)
+                dao.markFull(p.id)
+            }
+        }
+        if (dao.observeParties(PartyType.CUSTOMER).first().isEmpty()) {
+            for (n in listOf("ராஜா (Test)", "செல்வி (Test)", "முருகன் (Test)")) dao.insertParty(Party(name = n, type = PartyType.CUSTOMER))
+        }
+        put("shop_name", "MKS Store (TEST)")
+        put("setup_done", "1")
     }
 
     suspend fun deactivateProduct(id: Long) = db.withTransaction {

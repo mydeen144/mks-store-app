@@ -90,40 +90,16 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val cashSales by rememberFlow(initial = 0L) { dao.observeCashSales(start, end) }
     val collected by rememberFlow(initial = 0L) { dao.observePayments(PartyType.CUSTOMER, start, end) }
     val varavuIn by rememberFlow(initial = 0L) { dao.observeVaravuCash(PartyType.CUSTOMER, start, end) }
-    val receivable by rememberFlow(initial = 0L) { dao.observeOutstanding(PartyType.CUSTOMER) }
-    val recvCount by rememberFlow(initial = 0) { dao.observeOutstandingCount(PartyType.CUSTOMER) }
-    val payable by rememberFlow(initial = 0L) { dao.observeOutstanding(PartyType.SUPPLIER) }
-    val payCount by rememberFlow(initial = 0) { dao.observeOutstandingCount(PartyType.SUPPLIER) }
     val low by rememberFlow(s.lowPct, initial = emptyList<Product>()) { dao.observeLowStock(s.lowPct) }
     val noPrice by rememberFlow(initial = 0) { dao.observeMissingPriceCount() }
 
     val upi by rememberFlow(initial = 0L) { dao.observeUpiSales(start, end) }
-    val age = rememberCreditAge(app, PartyType.CUSTOMER)
-    val owing by rememberFlow(initial = emptyList<com.mks.store.data.PartyBalance>()) { dao.observePartyBalances(PartyType.CUSTOMER) }
-    val ageCounts = (1..3).map { b -> owing.count { it.balance > 0 && com.mks.store.domain.Aging.bucket(age[it.party.id] ?: 0) == b } }
-    val week = remember { Days.week() }
-    val weekTotals by rememberFlow(initial = emptyList<com.mks.store.data.BillTotal>()) { dao.observeBillTotals(week.first, week.second) }
-    val wMargin by rememberFlow(initial = 0L) { dao.observeItemMargin(week.first, week.second) }
-    val wRound by rememberFlow(initial = 0L) { dao.observeRoundOff(week.first, week.second) }
-    val wHome by rememberFlow(initial = 0L) { dao.observeHomeUse(week.first, week.second) }
 
     val discount by rememberFlow(initial = 0L) { dao.observeDiscount(start, end) }
     val waste by rememberFlow(initial = 0L) { dao.observeWaste(start, end) }
     val expenses by rememberFlow(initial = 0L) { dao.observeExpenseTotal(start, end) }
-    val wDiscount by rememberFlow(initial = 0L) { dao.observeDiscount(week.first, week.second) }
-    val wWaste by rememberFlow(initial = 0L) { dao.observeWaste(week.first, week.second) }
-    val wExp by rememberFlow(initial = 0L) { dao.observeExpenseTotal(week.first, week.second) }
     val profit = com.mks.store.domain.Accounts.profit(margin, roundOff, discount, homeUse, waste, expenses)
     val cashIn = cashSales - upi + collected + varavuIn
-    val weekProfit = com.mks.store.domain.Accounts.profit(wMargin, wRound, wDiscount, wHome, wWaste, wExp)
-    // sales per day, oldest first, last one is today
-    val days = remember(weekTotals) {
-        (0 until 7).map { i ->
-            val ds = Days.addDays(week.first, i)
-            val de = Days.addDays(ds, 1)
-            ds to weekTotals.filter { it.createdAt in ds until de }.sumOf { it.totalPaise }
-        }
-    }
 
     val dayRow by rememberFlow(initial = null as com.mks.store.data.DayClose?) { dao.observeDayClose(start) }
     Box(Modifier.fillMaxSize()) {
@@ -195,17 +171,6 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
         }
 
         // Only when something needs attention
-        val homeCtx = androidx.compose.ui.platform.LocalContext.current
-        val pm = homeCtx.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-        if (!pm.isIgnoringBatteryOptimizations(homeCtx.packageName)) {
-            Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("Notification தவறாம வர: battery saving-ல இருந்து விலக்கு கொடுங்க (தட்டுங்க)", "So reminders always come: allow the app to skip battery saving (tap)")) {
-                try {
-                    homeCtx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + homeCtx.packageName)))
-                } catch (e: Exception) {
-                    try { homeCtx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) { }
-                }
-            }
-        }
         if (low.isNotEmpty()) {
             Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("${low.size} பொருள் ${s.lowPct}%-க்கு கீழ", "${low.size} items below ${s.lowPct}%")) { nav.go(Screen.Stock(lowOnly = true)) }
         }

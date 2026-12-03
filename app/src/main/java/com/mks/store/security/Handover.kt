@@ -98,7 +98,7 @@ object Handover {
                         try { input.readFully(token) } catch (e: Exception) { return@use }
                         if (!MessageDigest.isEqual(token, hello(offer.key))) return@use // wrong phone: ignore and keep waiting
                         app.db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
-                        val plain = app.getDatabasePath(AppDatabase.NAME).readBytes()
+                        val plain = app.getDatabasePath(AppDatabase.fileName(app)).readBytes()
                         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(offer.key, "AES"))
                         val ct = cipher.doFinal(plain)
