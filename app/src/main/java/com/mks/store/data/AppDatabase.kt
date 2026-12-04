@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         Purchase::class, PurchaseItem::class, StockMove::class, LedgerEntry::class, Setting::class,
         Expense::class, DayClose::class, SpecialDay::class
     , PriceRule::class],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -113,9 +113,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE purchases ADD COLUMN discountPaise INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE purchases ADD COLUMN extraPaise INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE purchases ADD COLUMN returnOf INTEGER")
+                db.execSQL("ALTER TABLE stock_moves ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE price_history ADD COLUMN sellPaise INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, fileName(context))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .build()
     }
 }

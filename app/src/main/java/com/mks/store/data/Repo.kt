@@ -36,6 +36,16 @@ class Repo(private val db: AppDatabase) {
 
     private fun now() = System.currentTimeMillis()
 
+    /** Price history: one row whenever the cost or the selling price changes. */
+    private suspend fun logPrice(id: Long, t: Long) {
+        val p = dao.product(id) ?: return
+        val sell = Pricing.sellRate(p.costPaise, p.marginType, p.marginValue)
+        val last = dao.pricesOf(id, 1).firstOrNull()
+        if (last == null || last.costPaise != p.costPaise || last.sellPaise != sell) {
+            dao.insertPrice(PriceHistory(productId = id, costPaise = p.costPaise, sellPaise = sell, createdAt = t))
+        }
+    }
+
     // ---------------- Products ----------------
 
     /**
@@ -43,16 +53,16 @@ class Repo(private val db: AppDatabase) {
      * For an existing product [stockValue] (if not null) is the real counted stock; the
      * difference goes in as an ADJUST movement. currentStock is never overwritten from the UI copy.
      */
-    suspend fun saveProduct(input: Product, stockValue: Long?): Long = db.withTransaction {
+    suspend fun saveProduct(input: Product, stockValue: Long?, reason: String = ""): Long = db.withTransaction {
         val t = now()
         if (input.id == 0L) {
             val codes = dao.allProducts().map { it.code }
             val code = com.mks.store.domain.ItemCode.normalize(input.code)?.takeIf { it !in codes }
                 ?: com.mks.store.domain.ItemCode.next(com.mks.store.domain.ItemCode.letterOf(input.category), codes)
             val id = dao.insertProduct(input.copy(currentStock = 0, updatedAt = t, code = code))
-            dao.insertPrice(PriceHistory(productId = id, costPaise = input.costPaise, createdAt = t))
+            logPrice(id, t)
             if (stockValue != null && stockValue != 0L) {
-                dao.insertMove(StockMove(productId = id, qtyChange = stockValue, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t))
+                dao.insertMove(StockMove(productId = id, qtyChange = stockValue, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t, note = "opening stock"))
                 dao.addStock(id, stockValue, t)
                 dao.markFull(id)
             }
@@ -60,12 +70,10 @@ class Repo(private val db: AppDatabase) {
         } else {
             val old = dao.product(input.id) ?: error("Product missing")
             dao.updateProduct(input.copy(currentStock = old.currentStock, updatedAt = t))
-            if (old.costPaise != input.costPaise) {
-                dao.insertPrice(PriceHistory(productId = input.id, costPaise = input.costPaise, createdAt = t))
-            }
+            logPrice(input.id, t)
             if (stockValue != null && stockValue != old.currentStock) {
                 val diff = stockValue - old.currentStock
-                dao.insertMove(StockMove(productId = input.id, qtyChange = diff, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t))
+                dao.insertMove(StockMove(productId = input.id, qtyChange = diff, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t, note = reason))
                 dao.addStock(input.id, diff, t)
                 if (diff > 0) dao.markFull(input.id)
             }
@@ -148,6 +156,7 @@ class Repo(private val db: AppDatabase) {
         require(sell >= 0)
         require(p.mrpPaise <= 0 || sell <= p.mrpPaise) { "Above MRP" }
         dao.setMargin(id, MarginType.FIXED, sell - p.costPaise, now())
+        logPrice(id, now())
     }
 
     /** Test mode only: a price and some stock for every item without one, and a few customers. */
@@ -193,12 +202,12 @@ class Repo(private val db: AppDatabase) {
         for ((id, cost) in changes) {
             if (cost < 0) continue
             dao.setCost(id, cost, t)
-            dao.insertPrice(PriceHistory(productId = id, costPaise = cost, createdAt = t))
         }
         for ((id, sell) in sells) {
             val cost = changes[id] ?: dao.product(id)?.costPaise ?: continue
             if (sell >= cost) dao.setMargin(id, MarginType.FIXED, sell - cost, t)
         }
+        for (id in changes.keys + sells.keys) logPrice(id, t)
     }
 
     // ---------------- Billing ----------------
@@ -327,17 +336,28 @@ class Repo(private val db: AppDatabase) {
 
     // ---------------- Purchases & home use ----------------
 
-    suspend fun savePurchase(partyId: Long?, lines: List<PurchaseLine>, paidPaise: Long, updateCost: Boolean, keepChange: Boolean = false): Long {
+    /**
+     * A purchase. [discountPaise] = supplier's discount on the bill; [extraPaise] = transport / loading paid in cash.
+     * Both are shared over the lines by value, so each item's cost is its real landed cost
+     * (and they are not counted again as expenses).
+     */
+    suspend fun savePurchase(
+        partyId: Long?, lines: List<PurchaseLine>, paidPaise: Long, updateCost: Boolean, keepChange: Boolean = false,
+        discountPaise: Long = 0, extraPaise: Long = 0
+    ): Long {
         require(lines.isNotEmpty()) { "Empty purchase" }
-        require(paidPaise >= 0)
-        val total = lines.sumOf { it.amount }
+        require(paidPaise >= 0 && discountPaise >= 0 && extraPaise >= 0)
+        val linesTotal = lines.sumOf { it.amount }
+        require(discountPaise <= linesTotal) { "Discount more than the bill" }
+        val total = linesTotal - discountPaise
         val credit = if (paidPaise < total) total - paidPaise else 0L
         require(credit == 0L || partyId != null) { "Supplier needed for credit" }
+        val landed = com.mks.store.domain.Landed.share(lines.map { it.amount }, extraPaise - discountPaise)
         return db.withTransaction {
             val t = now()
-            val pid = dao.insertPurchase(Purchase(partyId = partyId, totalPaise = total, paidPaise = minOf(paidPaise, total), creditPaise = credit, createdAt = t))
-            val items = lines.map {
-                val rate = if (it.qty > 0) Pricing.roundDiv(it.amount * Pricing.divisor(it.product.unitType), it.qty) else 0L
+            val pid = dao.insertPurchase(Purchase(partyId = partyId, totalPaise = total, paidPaise = minOf(paidPaise, total), creditPaise = credit, createdAt = t, discountPaise = discountPaise, extraPaise = extraPaise))
+            val items = lines.mapIndexed { idx, it ->
+                val rate = if (it.qty > 0) Pricing.roundDiv(landed[idx] * Pricing.divisor(it.product.unitType), it.qty) else 0L
                 PurchaseItem(purchaseId = pid, productId = it.product.id, qty = it.qty, costRatePaise = rate, amountPaise = it.amount)
             }
             dao.insertPurchaseItems(items)
@@ -355,14 +375,14 @@ class Repo(private val db: AppDatabase) {
                     }
                     if (day != before.expiryDay) dao.setExpiry(i.productId, day)
                 }
-                dao.insertMove(StockMove(productId = i.productId, qtyChange = i.qty, type = MoveType.PURCHASE, valuePaise = i.amountPaise, refId = pid, createdAt = t))
+                dao.insertMove(StockMove(productId = i.productId, qtyChange = i.qty, type = MoveType.PURCHASE, valuePaise = landed[idx], refId = pid, createdAt = t))
                 dao.addStock(i.productId, i.qty, t)
                 dao.markFull(i.productId)
                 if (updateCost && i.costRatePaise > 0) {
                     dao.setCost(i.productId, i.costRatePaise, t)
-                    dao.insertPrice(PriceHistory(productId = i.productId, costPaise = i.costRatePaise, createdAt = t))
                     val sell = lines[idx].sellPerUnit
                     if (sell != null && sell >= i.costRatePaise) dao.setMargin(i.productId, MarginType.FIXED, sell - i.costRatePaise, t)
+                    logPrice(i.productId, t)
                 }
             }
             if (credit > 0 && partyId != null) {
@@ -374,6 +394,43 @@ class Repo(private val db: AppDatabase) {
             }
             pid
         }
+    }
+
+    /**
+     * Goods sent back to the supplier from purchase [purchaseId]: stock goes down; either they give cash back
+     * ([cash] = true, money into the drawer) or we owe them less.
+     */
+    suspend fun returnToSupplier(purchaseId: Long, qtyByProduct: Map<Long, Long>, cash: Boolean): Long = db.withTransaction {
+        val orig = dao.purchase(purchaseId) ?: error("Purchase missing")
+        require(orig.returnOf == null) { "Not a purchase" }
+        require(cash || orig.partyId != null) { "Supplier needed" }
+        val origItems = dao.purchaseItems(purchaseId)
+        val done = dao.returnedFrom(purchaseId).associate { it.productId to -it.qty }
+        val t = now()
+        val lines = ArrayList<PurchaseItem>()
+        var value = 0L
+        for ((pid, q) in qtyByProduct) {
+            if (q <= 0) continue
+            val i = origItems.firstOrNull { it.productId == pid } ?: continue
+            require(q <= i.qty - (done[pid] ?: 0L)) { "More than bought" }
+            val v = Pricing.roundDiv(i.amountPaise * q, i.qty)
+            value += v
+            lines += PurchaseItem(purchaseId = 0, productId = pid, qty = -q, costRatePaise = i.costRatePaise, amountPaise = -v)
+        }
+        require(lines.isNotEmpty()) { "Nothing to return" }
+        val rid = dao.insertPurchase(Purchase(
+            partyId = orig.partyId, totalPaise = -value, paidPaise = if (cash) -value else 0L, creditPaise = if (cash) 0L else -value,
+            createdAt = t, returnOf = purchaseId
+        ))
+        dao.insertPurchaseItems(lines.map { it.copy(purchaseId = rid) })
+        for (l in lines) {
+            dao.insertMove(StockMove(productId = l.productId, qtyChange = l.qty, type = MoveType.PURCHASE, valuePaise = l.amountPaise, refId = rid, createdAt = t, note = "returned to supplier"))
+            dao.addStock(l.productId, l.qty, t)
+        }
+        if (!cash && orig.partyId != null) {
+            dao.insertLedger(LedgerEntry(partyId = orig.partyId, type = LedgerType.PRETURN, amountPaise = -value, purchaseId = rid, note = "Return of #$purchaseId", createdAt = t))
+        }
+        rid
     }
 
     /** Taken home: stock goes down, value at cost is deducted from profit in reports. */

@@ -278,7 +278,8 @@ interface MksDao {
     @Query("SELECT COALESCE(SUM(amountPaise), 0) FROM expenses WHERE createdAt >= :s AND createdAt < :e")
     fun observeExpenseTotal(s: Long, e: Long): Flow<Long>
 
-    @Query("SELECT COALESCE(SUM(paidPaise), 0) FROM purchases WHERE createdAt >= :s AND createdAt < :e")
+    /** cash out for purchases: paid to the supplier + transport / loading paid on the spot */
+    @Query("SELECT COALESCE(SUM(paidPaise + extraPaise), 0) FROM purchases WHERE createdAt >= :s AND createdAt < :e")
     fun observePurchasePaid(s: Long, e: Long): Flow<Long>
 
     @Query("SELECT bi.* FROM bill_items bi JOIN bills b ON b.id = bi.billId WHERE b.returnOf = :billId AND b.status = 'RETURN'")
@@ -331,6 +332,16 @@ interface MksDao {
     /** Stock movement per item and kind since [since] (signed: sales and waste are negative). */
     @Query("SELECT productId, type, COALESCE(SUM(qtyChange), 0) AS qty FROM stock_moves WHERE createdAt >= :since GROUP BY productId, type")
     suspend fun moveSums(since: Long): List<MoveSum>
+
+    @Query("SELECT * FROM stock_moves WHERE productId = :id ORDER BY createdAt DESC, id DESC LIMIT :n")
+    suspend fun movesOf(id: Long, n: Int): List<StockMove>
+
+    @Query("SELECT * FROM price_history WHERE productId = :id ORDER BY createdAt DESC, id DESC LIMIT :n")
+    suspend fun pricesOf(id: Long, n: Int): List<PriceHistory>
+
+    /** qty already sent back from a purchase, per item */
+    @Query("SELECT pi.productId AS productId, 'PRETURN' AS type, COALESCE(SUM(pi.qty), 0) AS qty FROM purchase_items pi JOIN purchases p ON p.id = pi.purchaseId WHERE p.returnOf = :id GROUP BY pi.productId")
+    suspend fun returnedFrom(id: Long): List<MoveSum>
 
     @Query("UPDATE products SET expiryDay = :day WHERE id = :id")
     suspend fun setExpiry(id: Long, day: Long)

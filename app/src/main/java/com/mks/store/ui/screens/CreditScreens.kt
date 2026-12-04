@@ -340,6 +340,7 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
                         Column(Modifier.weight(1f)) {
                             val title = when (e.type) {
                                 LedgerType.ADVANCE, LedgerType.ADVANCE_UPI -> if (e.amountPaise < 0) (if (isCustomer) t("வரவு வச்சது", "வரவு kept") else t("Supplier-கிட்ட வரவு", "வரவு with supplier")) else t("வரவு ரத்து", "வரவு reversed")
+                                LedgerType.PRETURN -> t("சரக்கு திருப்பி அனுப்பினது", "Goods returned")
                                 LedgerType.REFUND -> if (isCustomer) t("வரவு திருப்பி கொடுத்தது", "வரவு given back") else t("Supplier சில்லறை கொடுத்தார்", "Supplier gave it back")
                                 LedgerType.USE -> if (e.amountPaise > 0) t("வரவில் பில் கழிப்பு", "Bill paid from வரவு") else t("வரவு திரும்ப வந்தது (பில் cancel)", "வரவு back (bill cancelled)")
                                 LedgerType.PAYMENT -> if (isCustomer) t("பணம் வந்தது", "Payment received") else t("பணம் கொடுத்தது", "Payment made")

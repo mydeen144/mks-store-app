@@ -483,6 +483,14 @@ class LogicTest {
         assertEquals(2500, pe.learnedLossBp(5_000, 5_000, 0, 5_000))
     }
 
+    @Test fun landedCost() {
+        // ₹600 + ₹400 of goods, ₹40 transport, ₹10 discount → ₹30 shared 60:40
+        assertEquals(listOf(61800L, 41200L), com.mks.store.domain.Landed.share(listOf(60000L, 40000L), 4000L - 1000L))
+        val r = com.mks.store.domain.Landed.share(listOf(100L, 100L, 100L), 100L)
+        assertEquals(400L, r.sum())
+        assertEquals(listOf(100L, 200L), com.mks.store.domain.Landed.share(listOf(100L, 200L), 0L))
+    }
+
     @Test fun drawerWithVaravu() {
         // ₹70 bill, ₹100 given, ₹30 kept as வரவு: bill money 70 + வரவு 30 = drawer +100
         assertEquals(10000L, com.mks.store.domain.Accounts.expectedCash(0, 7000, 0, 0, 0, 0, 0, 3000))

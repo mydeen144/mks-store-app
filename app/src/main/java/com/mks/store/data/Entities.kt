@@ -73,6 +73,8 @@ object LedgerType {
     const val REFUND = "REFUND"
     /** வரவு used to pay a bill. Positive amount. No cash moves. */
     const val USE = "USE"
+    /** goods sent back to a supplier: we owe them less. Negative amount. */
+    const val PRETURN = "PRETURN"
 }
 
 @Entity(tableName = "products", indices = [Index("isActive")])
@@ -137,7 +139,10 @@ data class PriceHistory(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val productId: Long,
     val costPaise: Long,
-    val createdAt: Long
+    val createdAt: Long,
+    /** selling price per unit at that time; 0 = not recorded (old rows) */
+    @ColumnInfo(defaultValue = "0")
+    val sellPaise: Long = 0
 )
 
 @Entity(tableName = "parties", indices = [Index("type")])
@@ -201,10 +206,19 @@ data class BillItem(
 data class Purchase(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val partyId: Long?,
+    /** what the supplier is owed for it (after their discount); negative for goods sent back */
     val totalPaise: Long,
     val paidPaise: Long,
     val creditPaise: Long,
-    val createdAt: Long
+    val createdAt: Long,
+    /** discount the supplier gave on this bill */
+    @ColumnInfo(defaultValue = "0")
+    val discountPaise: Long = 0,
+    /** transport / loading paid in cash for this lot: goes into the item cost, not into expenses */
+    @ColumnInfo(defaultValue = "0")
+    val extraPaise: Long = 0,
+    /** goods sent back to the supplier: the purchase they came from */
+    val returnOf: Long? = null
 )
 
 @Entity(tableName = "purchase_items", indices = [Index("purchaseId"), Index("productId")])
@@ -225,7 +239,10 @@ data class StockMove(
     val type: String,
     val valuePaise: Long,
     val refId: Long?,
-    val createdAt: Long
+    val createdAt: Long,
+    /** why stock was changed by hand */
+    @ColumnInfo(defaultValue = "")
+    val note: String = ""
 )
 
 @Entity(tableName = "ledger", indices = [Index("partyId"), Index("createdAt")])

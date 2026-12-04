@@ -241,6 +241,8 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     var lossText by remember { mutableStateOf("") }
     var comp by remember { mutableStateOf("") }
     var expiry by remember { mutableStateOf(0L) }
+    var reason by remember { mutableStateOf("") }
+    var showHistory by remember { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val rules by androidx.compose.runtime.produceState(initialValue = com.mks.store.domain.PriceEngine.defaults.associateBy { it.category }) { value = app.repo.priceRules() }
     val learned by androidx.compose.runtime.produceState(initialValue = emptyMap<Long, Int>(), id) {
@@ -397,7 +399,10 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 if (bc.isNotEmpty()) others.firstOrNull { it.barcode == bc }?.let { o ->
                     error = t("இந்த barcode ${displayName(o, true)}-க்கு இருக்கு", "This barcode belongs to ${o.nameEn.ifBlank { o.nameTa }}"); return@launch
                 }
-                app.repo.saveProduct(p.copy(code = c ?: (original?.code ?: "")), stockV)
+                if (base != null && stockV != null && stockV != base.currentStock && reason.isBlank()) {
+                    error = t("Stock ஏன் மாறுதுன்னு காரணம் தேர்ந்தெடுங்க", "Pick why the stock is changing"); return@launch
+                }
+                app.repo.saveProduct(p.copy(code = c ?: (original?.code ?: "")), stockV, reason)
                 nav.back()
             } catch (e: Exception) {
                 error = e.message ?: "Error"
@@ -547,10 +552,28 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 ChipBtn(t("மொத்த விலையில இருந்து கணக்கு", "Work out from lot price")) { lotDialog = true }
                 MkField(minStock, { minStock = it }, t("இதுக்கு கீழே போனா alert ($unitLabel)", "Low stock alert at ($unitLabel)"), keyboard = KeyboardType.Decimal)
                 MkField(stock, { stock = it }, if (id == null) t("இப்போ இருக்கிற stock ($unitLabel)", "Opening stock ($unitLabel)") else t("உண்மையான stock ($unitLabel)", "Actual stock ($unitLabel)"), keyboard = KeyboardType.Decimal)
+                // stock changed by hand: say why (kept in the history)
+                val orig = original
+                val newStock = if (stock.isBlank()) null else Parse.decimal(stock.trim().removePrefix("-"), factor)?.let { if (stock.trim().startsWith("-")) -it else it }
+                if (orig != null && newStock != null && newStock != orig.currentStock) {
+                    Label(t("ஏன் மாறுது?", "Why is it changing?"))
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(t("எண்ணி பார்த்தது", "Counted"), t("கெட்டுப்போனது", "Spoiled"), t("தப்பா போட்டது", "Entry mistake"), t("பிரிக்கும்போது குறைஞ்சது", "Lost while splitting"), t("வேற", "Other"))
+                            .forEach { r -> ChipBtn(r, selected = reason == r) { reason = r } }
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(t("தினசரி விலை மாறும்", "Price changes daily"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     Switch(checked = daily, onCheckedChange = { daily = it })
                 }
+            }
+            if (id != null) {
+                Text(
+                    if (showHistory) t("▲ வரலாறு மறை", "▲ Hide history") else t("▼ Stock / விலை வரலாறு", "▼ Stock / price history"),
+                    color = mk.primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { showHistory = !showHistory }.padding(vertical = 6.dp)
+                )
+                if (showHistory) ItemHistory(app, id, unit)
             }
             if (error.isNotEmpty()) Text(error, color = mk.dangerText, fontSize = 15.sp)
             Spacer(Modifier.height(4.dp))
@@ -757,6 +780,9 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var prefillAmount by remember { mutableStateOf(0L) }
     var newItem by remember { mutableStateOf<VoiceParser.Heard?>(null) }
     var paid by remember { mutableStateOf("") }
+    var discText by remember { mutableStateOf("") }
+    var transText by remember { mutableStateOf("") }
+    var showCosts by remember { mutableStateOf(false) }
     val products by app.products.collectAsStateWithLifecycle()
 
     // Voice: "கத்திரிக்காய் 2.5 கிலோ 100 ரூபா" adds the line straight away
@@ -794,7 +820,11 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var error by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
 
-    val total = lines.sumOf { it.amount }
+    val linesTotal = lines.sumOf { it.amount }
+    val discP = (Parse.money(discText) ?: 0L).coerceIn(0L, linesTotal)
+    val transP = Parse.money(transText) ?: 0L
+    // what the supplier gets; transport is paid separately and goes into the item cost
+    val total = linesTotal - discP
     val paidV = if (paid.isBlank()) total else Parse.money(paid)
     val credit = if (paidV != null && paidV < total) total - paidV else 0L
     val extra = if (paidV != null && paidV > total) paidV - total else 0L
@@ -834,6 +864,19 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
             }
             if (lines.isNotEmpty()) item {
                 Spacer(Modifier.height(6.dp))
+                if (showCosts || discText.isNotBlank() || transText.isNotBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MkField(discText, { discText = it; error = "" }, t("Supplier தள்ளுபடி", "Supplier discount"), keyboard = KeyboardType.Decimal, suffix = "₹", modifier = Modifier.weight(1f))
+                        MkField(transText, { transText = it; error = "" }, t("போக்குவரத்து / கூலி", "Transport / loading"), keyboard = KeyboardType.Decimal, suffix = "₹", modifier = Modifier.weight(1f))
+                    }
+                    Label(t("இவை பொருள் அடக்க விலையில சேரும் (செலவுல சேராது). போக்குவரத்து கல்லாவுல இருந்து போனதா கணக்கு.",
+                        "These go into each item's cost (not into expenses). Transport is taken as paid from the drawer."))
+                    if (discP > 0) Text(t("Supplier-க்கு: ", "To supplier: ") + Fmt.rupees(total), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                } else {
+                    ChipBtn(t("+ தள்ளுபடி / போக்குவரத்து", "+ Discount / transport")) { showCosts = true }
+                    Spacer(Modifier.height(6.dp))
+                }
                 MkField(paid, { paid = it; error = "" }, t("கொடுத்த பணம் (காலி = முழுசா)", "Paid now (empty = full)"), keyboard = KeyboardType.Decimal, suffix = "₹")
                 if (credit > 0) Text(t("Supplier-க்கு பாக்கி ", "Due to supplier ") + Fmt.rupees(credit), color = mk.dangerText, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
                 if (extra > 0) {
@@ -866,7 +909,8 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 saving = true
                 scope.launch {
                     try {
-                        app.repo.savePurchase(supplier?.id, lines.toList(), paidV ?: total, updateCost, keepChange = keepExtra && extra > 0)
+                        app.repo.savePurchase(supplier?.id, lines.toList(), paidV ?: total, updateCost, keepChange = keepExtra && extra > 0,
+                            discountPaise = discP, extraPaise = transP.coerceAtLeast(0))
                         Toast.makeText(ctx, t("Stock-ல சேர்த்தாச்சு", "Added to stock"), Toast.LENGTH_SHORT).show()
                         nav.back()
                     } catch (e: Exception) {
@@ -1031,6 +1075,52 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav, waste: Boolean = false)
     if (pick) ProductPickerDialog(app, onPick = { product = it; pick = false; qty = "" }, onDismiss = { pick = false })
 }
 
+/** Last stock movements (before → after, why) and price changes of one item. */
+@Composable
+private fun ItemHistory(app: MksApp, id: Long, unit: String) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val data by androidx.compose.runtime.produceState(initialValue = null as Triple<Long, List<com.mks.store.data.StockMove>, List<com.mks.store.data.PriceHistory>>?, id) {
+        val p = app.db.dao().product(id)
+        value = Triple(p?.currentStock ?: 0L, app.db.dao().movesOf(id, 20), app.db.dao().pricesOf(id, 10))
+    }
+    val d = data ?: return
+    MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp)) {
+        Text(t("Stock மாற்றங்கள்", "Stock changes"), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        // walk back from today's stock to get "before → after" for each change
+        var after = d.first
+        for (m in d.second) {
+            val before = after - m.qtyChange
+            val kind = when (m.type) {
+                MoveType.SALE -> t("விற்பனை", "Sale")
+                MoveType.PURCHASE -> if (m.qtyChange < 0) t("Supplier-க்கு திருப்பி", "Returned to supplier") else t("வாங்கினது", "Bought")
+                MoveType.WASTE -> t("வீணானது", "Spoiled")
+                MoveType.HOME_USE -> t("வீட்டுக்கு", "Taken home")
+                MoveType.ADJUST -> t("கையால மாத்தினது", "Changed by hand")
+                MoveType.CANCEL -> t("பில் cancel", "Bill cancelled")
+                MoveType.RETURN -> t("Customer திருப்பி", "Customer return")
+                else -> m.type
+            }
+            Text(
+                Fmt.dateTime(m.createdAt) + " · " + kind + (if (m.note.isNotBlank()) " (${m.note})" else "") + "\n   " +
+                    Fmt.qty(before, unit) + " → " + Fmt.qty(after, unit),
+                color = mk.text, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)
+            )
+            after = before
+        }
+        if (d.second.isEmpty()) Label(t("இன்னும் எதுவும் இல்ல", "Nothing yet"))
+        Spacer(Modifier.height(10.dp))
+        Text(t("விலை மாற்றங்கள்", "Price changes"), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        for (h in d.third) {
+            Text(
+                Fmt.dateTime(h.createdAt) + " · " + t("வாங்கினது ", "cost ") + Fmt.rupees(h.costPaise) +
+                    (if (h.sellPaise > 0) " · " + t("விற்பனை ", "sell ") + Fmt.rupees(h.sellPaise) else ""),
+                color = mk.text, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+    }
+}
+
 /**
  * The fair-price card: bought price → loss → real cost → three prices to pick from.
  * Shows the sums so the owner sees exactly where the price comes from.
@@ -1147,6 +1237,7 @@ fun PurchasesScreen(app: MksApp, nav: Nav) {
     var items by remember { mutableStateOf<List<com.mks.store.data.PurchaseItem>>(emptyList()) }
     var supplier by remember { mutableStateOf<Party?>(null) }
     var confirm by remember { mutableStateOf(false) }
+    var returning by remember { mutableStateOf(false) }
     LaunchedEffect(open) {
         val o = open ?: return@LaunchedEffect
         items = app.db.dao().purchaseItems(o.id)
@@ -1161,7 +1252,7 @@ fun PurchasesScreen(app: MksApp, nav: Nav) {
                 MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = { open = pu }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("#${pu.id}", color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text("#${pu.id}" + if (pu.returnOf != null) t(" · ↩ Supplier-க்கு திருப்பி (#${pu.returnOf})", " · ↩ returned (#${pu.returnOf})") else "", color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Label(Fmt.dateTime(pu.createdAt))
                         }
                         Column(horizontalAlignment = Alignment.End) {
@@ -1190,9 +1281,51 @@ fun PurchasesScreen(app: MksApp, nav: Nav) {
                     Text(Fmt.rupees(i.amountPaise), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 }
             }
+            if (pu.discountPaise > 0 || pu.extraPaise > 0) Label(
+                (if (pu.discountPaise > 0) t("தள்ளுபடி ", "Discount ") + Fmt.rupees(pu.discountPaise) + "  " else "") +
+                    (if (pu.extraPaise > 0) t("போக்குவரத்து ", "Transport ") + Fmt.rupees(pu.extraPaise) else "")
+            )
             Spacer(Modifier.height(12.dp))
+            if (pu.returnOf == null) {
+                PillButton(t("↩ Supplier-க்கு திருப்பி அனுப்பு", "↩ Return goods to supplier"), color = mk.card2, textColor = mk.text,
+                    modifier = Modifier.fillMaxWidth(), onClick = { returning = true })
+                Spacer(Modifier.height(8.dp))
+            }
             PillButton(t("இந்த சரக்கை நீக்கு", "Delete this purchase"), icon = Icons.Filled.Delete, color = mk.dangerBg, textColor = mk.dangerText,
                 modifier = Modifier.fillMaxWidth(), onClick = { confirm = true })
+        }
+    }
+    if (returning) open?.let { pu ->
+        val qtys = remember(pu.id) { items.map { mutableStateOf("") } }
+        var cash by remember { mutableStateOf(pu.partyId == null) }
+        var msg by remember { mutableStateOf("") }
+        MkDialog({ returning = false }) {
+            DialogTitle(t("Supplier-க்கு திருப்பி", "Return to supplier"))
+            items.forEachIndexed { k, i ->
+                val p = products.firstOrNull { it.id == i.productId } ?: return@forEachIndexed
+                val unit = when (p.unitType) { UnitType.WEIGHT -> "kg"; UnitType.VOLUME -> "L"; else -> "pcs" }
+                MkField(qtys[k].value, { qtys[k].value = it; msg = "" }, displayName(p, t.ta) + " (" + t("வாங்கினது ", "bought ") + Fmt.qty(i.qty, p.unitType) + ")",
+                    keyboard = KeyboardType.Decimal, suffix = unit)
+                Spacer(Modifier.height(6.dp))
+            }
+            if (pu.partyId != null) Segmented(listOf(t("💵 பணம் திரும்ப வந்தது", "💵 Got cash back"), t("📒 பாக்கியில் கழி", "📒 Take off our due")), if (cash) 0 else 1, { cash = it == 0 })
+            if (msg.isNotEmpty()) Text(msg, color = mk.dangerText, fontSize = 15.sp)
+            Spacer(Modifier.height(10.dp))
+            PillButton(t("திருப்பி அனுப்பு", "Return"), onClick = {
+                val map = HashMap<Long, Long>()
+                items.forEachIndexed { k, i ->
+                    val p = products.firstOrNull { it.id == i.productId } ?: return@forEachIndexed
+                    if (qtys[k].value.isNotBlank()) {
+                        val q = Parse.decimal(qtys[k].value, if (p.unitType == UnitType.PIECE) 1L else 1000L)
+                        if (q == null || q <= 0) { msg = t("அளவு சரியில்ல", "Quantity not valid"); return@PillButton }
+                        map[i.productId] = q
+                    }
+                }
+                scope.launch {
+                    try { app.repo.returnToSupplier(pu.id, map, cash); returning = false; open = null }
+                    catch (e: Exception) { msg = t("வாங்கினதை விட அதிகம், அல்லது ஒண்ணும் போடல", "More than bought, or nothing entered") }
+                }
+            }, modifier = Modifier.fillMaxWidth())
         }
     }
     if (confirm) {
