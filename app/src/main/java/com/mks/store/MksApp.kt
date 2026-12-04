@@ -13,6 +13,7 @@ const val CRASH_FILE = "last_crash.txt"
 
 class MksApp : Application() {
     lateinit var db: AppDatabase
+        private set
 
     /**
      * One live list of items for the whole app (cache): every screen reads this instead of
@@ -23,7 +24,6 @@ class MksApp : Application() {
             .distinctUntilChanged()
             .stateIn(appScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(30_000), emptyList())
     }
-        private set
     lateinit var repo: Repo
         private set
     lateinit var secure: Secure
