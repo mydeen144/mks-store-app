@@ -242,6 +242,11 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
             }
 
             if (group == 1) Section(t("Bill printer (Bluetooth)", "Bill printer (Bluetooth)")) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(t("பில் போட்டதும் தானா print (preview இல்லாம)", "Print right after each bill (no preview)"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = s.raw["auto_print"] != "0", onCheckedChange = { on -> scope.launch { app.putSetting("auto_print", if (on) "1" else "0") } })
+                }
+                Spacer(Modifier.height(8.dp))
                 Label(t("Paper அளவு", "Paper size"))
                 Spacer(Modifier.height(6.dp))
                 Segmented(listOf("58 mm", "80 mm"), if (s.raw["paper"] == "80") 1 else 0, { i -> scope.launch { app.putSetting("paper", if (i == 1) "80" else "58") } })

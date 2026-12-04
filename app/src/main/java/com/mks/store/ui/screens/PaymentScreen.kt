@@ -289,6 +289,12 @@ fun SuccessScreen(app: MksApp, s: AppSettings, nav: Nav, data: Screen.Success) {
     val haptic = LocalHapticFeedback.current
     var party by remember { mutableStateOf<Party?>(null) }
     var balance by remember { mutableStateOf(0L) }
+    // Printer set up: print straight away, no preview
+    LaunchedEffect(data.billId) {
+        if (s.raw["auto_print"] != "0" && com.mks.store.ui.PrintShow.canPrintDirect(ctx, s)) {
+            com.mks.store.ui.PrintShow.printBill(ctx, app, s, data.billId, t.ta)
+        }
+    }
 
     val scale = remember { Animatable(0f) }
     val rotation = remember { Animatable(-120f) }

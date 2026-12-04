@@ -201,6 +201,7 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit, openTarget: Stri
                         if (!locked) UndoBar()
                         if (splash) SplashOverlay { splash = false }
                         if (!splash) CrashReport(app)
+                        PrintOverlay()
                     }
                     }
                 }

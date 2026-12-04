@@ -284,6 +284,30 @@ fun MoneyCounter(paise: Long, style: TextStyle, color: Color) {
     Text(Fmt.rupees(shown), style = style, color = color, maxLines = 1)
 }
 
+/**
+ * One size standard for every page.
+ * Page edge 16 · card inside 16 · card corner 20 · gap 12.
+ * Text: title 22 · section 17 · body 16 · note 14 · big number 32 · total 44.
+ * Buttons: main 56–60 · normal 48 · chip 44 (nothing you tap under 44).
+ */
+object Dim {
+    val page = 16.dp
+    val cardPad = 16.dp
+    val corner = 20.dp
+    val gap = 12.dp
+    val touch = 48.dp
+}
+
+/** A warning that must be seen: red box, not small grey text. */
+@Composable
+fun WarnBox(text: String, modifier: Modifier = Modifier) {
+    val mk = LocalMk.current
+    Text(
+        "⚠️ $text", color = mk.dangerText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(mk.dangerBg).padding(horizontal = 12.dp, vertical = 10.dp)
+    )
+}
+
 @Composable
 fun MkField(
     value: String,
@@ -293,11 +317,14 @@ fun MkField(
     keyboard: KeyboardType = KeyboardType.Text,
     singleLine: Boolean = true,
     suffix: String? = null,
-    password: Boolean = keyboard == KeyboardType.Password || keyboard == KeyboardType.NumberPassword
+    password: Boolean = keyboard == KeyboardType.Password || keyboard == KeyboardType.NumberPassword,
+    /** big number entry (quantity / amount) */
+    big: Boolean = false
 ) {
     val mk = LocalMk.current
+    // the unit (kg, g, ₹) is part of the value: clear and dark, not a faint note
     val suffixContent: (@Composable () -> Unit)? = if (suffix != null) {
-        { Text(suffix, color = mk.sub) }
+        { Text(suffix, color = mk.primary, fontSize = if (big) 22.sp else 16.sp, fontWeight = FontWeight.Bold) }
     } else null
     OutlinedTextField(
         value = value,
@@ -308,7 +335,7 @@ fun MkField(
         shape = RoundedCornerShape(16.dp),
         suffix = suffixContent,
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-        textStyle = TextStyle(fontSize = 18.sp, color = mk.text),
+        textStyle = TextStyle(fontSize = if (big) 30.sp else 18.sp, color = mk.text, fontWeight = if (big) FontWeight.Bold else FontWeight.Normal),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = mk.primary,
             unfocusedBorderColor = mk.line,

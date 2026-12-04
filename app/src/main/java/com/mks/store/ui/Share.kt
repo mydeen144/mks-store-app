@@ -85,7 +85,7 @@ object BillImage {
         fun t(a: String, b: String) = if (ta) a else b
         val W = width
         val k = W / 384f
-        val pad = 10f * k
+        val pad = 6f * k
         val right = W - pad
         val black = 0xFF000000.toInt()
         fun paint(size: Float, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) =
@@ -93,13 +93,14 @@ object BillImage {
                 textSize = size * k; color = black; textAlign = align
                 typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             }
-        val body = paint(21f)
-        val bodyB = paint(21f, true)
-        val bodyR = paint(21f, align = Paint.Align.RIGHT)
-        val bodyBR = paint(21f, true, Paint.Align.RIGHT)
-        val small = paint(18f)
-        val smallC = paint(18f, align = Paint.Align.CENTER)
-        val lineH = 30f * k
+        // POS-receipt sizes: about 32 characters a line on 58 mm, tight rows, so the roll lasts
+        val body = paint(18f)
+        val bodyB = paint(18f, true)
+        val bodyR = paint(18f, align = Paint.Align.RIGHT)
+        val bodyBR = paint(18f, true, Paint.Align.RIGHT)
+        val small = paint(15f)
+        val smallC = paint(15f, align = Paint.Align.CENTER)
+        val lineH = 23f * k
 
         fun money(p: Long) = "₹" + Fmt.plainRupees(p)
         val due = if (bill.creditPaise > 0) (balanceDue ?: bill.creditPaise) else 0L
@@ -108,12 +109,12 @@ object BillImage {
         val bmp = Bitmap.createBitmap(W, ((1100 + items.size * 90 + (if (qrText != null) 330 else 0)) * k).toInt(), Bitmap.Config.ARGB_8888)
         val c = ACanvas(bmp)
         c.drawColor(0xFFFFFFFF.toInt())
-        var y = 8f * k
+        var y = 4f * k
 
         fun dashed() {
             val p = Paint().apply { color = black; strokeWidth = 2f * k }
             var x = pad
-            while (x < right) { c.drawLine(x, y, minOf(x + 8f * k, right), y, p); x += 13f * k }
+            while (x < right) { c.drawLine(x, y, minOf(x + 6f * k, right), y, p); x += 10f * k }
         }
         fun double() {
             val p = Paint().apply { color = black; strokeWidth = 2.5f * k }
@@ -138,12 +139,12 @@ object BillImage {
         }
 
         // ---- shop header
-        drawAwningMono(c, (W - 200f * k) / 2, y, 200f * k)
-        y += 54f * k + 34f * k
-        c.drawText(if (shop.name.equals("MKS Store", true)) "MKS STORE" else shop.name.uppercase(), W / 2f, y, paint(34f, true, Paint.Align.CENTER).apply { letterSpacing = 0.1f })
+        drawAwningMono(c, (W - 120f * k) / 2, y, 120f * k)
+        y += 33f * k + 26f * k
+        c.drawText(if (shop.name.equals("MKS Store", true)) "MKS STORE" else shop.name.uppercase(), W / 2f, y, paint(26f, true, Paint.Align.CENTER).apply { letterSpacing = 0.08f })
         if (shop.address.isNotBlank()) iconCentered(ICON_PIN, ellipsize(shop.address, small, W - 2 * pad - 30f * k), small)
         if (shop.phone.isNotBlank()) iconCentered(ICON_PHONE, shop.phone, small)
-        y += 16f * k; dashed()
+        y += 9f * k; dashed()
 
         // ---- bill no, date, customer
         y += lineH
@@ -152,41 +153,41 @@ object BillImage {
         y += lineH
         if (party != null) iconLeft(ICON_USER, ellipsize(party.name, body, W * 0.55f), pad, body)
         c.drawText(Fmt.time(bill.createdAt), right, y, bodyR)
-        y += 14f * k; dashed()
+        y += 8f * k; dashed()
 
         // ---- items: one line each — name · qty · amount
-        val qtyX = right - 120f * k
+        val qtyX = right - 92f * k
         y += lineH
         c.drawText(t("பொருள்", "Item"), pad, y, bodyB)
         c.drawText(t("அளவு", "Qty"), qtyX, y, Paint(bodyB).apply { textAlign = Paint.Align.RIGHT })
         c.drawText(t("தொகை", "Amt"), right, y, bodyBR)
-        y += 12f * k; dashed()
+        y += 7f * k; dashed()
         val qtyP = Paint(body).apply { textAlign = Paint.Align.RIGHT }
         for (i in items) {
-            y += lineH + 4f * k
+            y += lineH
             val q = Fmt.qty(i.qty, i.unitType)
             c.drawText(ellipsize(i.productName, body, qtyX - qtyP.measureText(q) - pad - 10f * k), pad, y, body)
             c.drawText(q, qtyX, y, qtyP)
             c.drawText(Fmt.plainRupees(i.amountPaise), right, y, bodyR)
         }
-        y += 16f * k; dashed()
+        y += 9f * k; dashed()
 
         // ---- totals (only the lines that matter)
         if (bill.discountPaise > 0 || bill.roundOffPaise != 0L) lr(t("பொருள் மொத்தம்", "Items total"), money(bill.subtotalPaise))
         if (bill.discountPaise > 0) lr(t("தள்ளுபடி", "Discount"), "-" + money(bill.discountPaise))
         if (bill.roundOffPaise != 0L) lr("Round off", (if (bill.roundOffPaise > 0) "+" else "") + money(bill.roundOffPaise))
-        y += 16f * k; double()
-        y += 40f * k
-        c.drawText(t("மொத்தம்", "TOTAL"), pad, y, paint(28f, true))
-        c.drawText(money(bill.totalPaise), right, y, paint(30f, true, Paint.Align.RIGHT))
-        y += 18f * k; double()
+        y += 10f * k; double()
+        y += 30f * k
+        c.drawText(t("மொத்தம்", "TOTAL"), pad, y, paint(22f, true))
+        c.drawText(money(bill.totalPaise), right, y, paint(24f, true, Paint.Align.RIGHT))
+        y += 12f * k; double()
 
         val how = when {
             bill.receivedPaise == 0L -> ""
             bill.upiPaise > 0 -> " (UPI)"
             else -> t(" (ரொக்கம்)", " (Cash)")
         }
-        y += 6f * k
+        y += 2f * k
         if (bill.fromVaravuPaise > 0) lr(t("வரவில் கழித்தது", "From your வரவு"), "-" + money(bill.fromVaravuPaise))
         if (bill.receivedPaise > 0 || bill.fromVaravuPaise == 0L) lr(t("கொடுத்தது", "Paid") + how, money(bill.receivedPaise))
         if (bill.changePaise > 0) {
@@ -198,13 +199,13 @@ object BillImage {
             lr(t("இந்த பில் பாக்கி", "Balance (this bill)"), money(bill.creditPaise), bodyB, bodyBR)
             if (balanceDue != null && balanceDue != bill.creditPaise) lr(t("மொத்த பாக்கி", "Total due"), money(balanceDue), bodyB, bodyBR)
         }
-        y += 14f * k; dashed()
+        y += 8f * k; dashed()
 
         // ---- pay QR for what is due
         if (qrText != null) {
-            y += 14f * k
+            y += 8f * k
             val m = qrMatrix(qrText)
-            val size = 230f * k
+            val size = 170f * k
             val x0 = (W - size) / 2
             val q = size / m.width
             val bp = Paint().apply { color = black }
@@ -213,15 +214,15 @@ object BillImage {
             }
             y += size
             iconCentered(ICON_SCAN, t("Scan பண்ணி ", "Scan to pay ") + money(due), bodyB)
-            y += lineH - 6f * k
+            y += lineH - 4f * k
             c.drawText("UPI: " + shop.upiId, W / 2f, y, smallC)
-            y += 14f * k; dashed()
+            y += 8f * k; dashed()
         }
 
         // ---- footer
-        y += lineH + 6f * k
-        c.drawText("★ " + t("நன்றி! மீண்டும் வருக", "Thank you! Visit again") + " ★", W / 2f, y, paint(21f, true, Paint.Align.CENTER))
-        y += 24f * k
+        y += lineH
+        c.drawText(t("நன்றி! மீண்டும் வருக", "Thank you! Visit again"), W / 2f, y, paint(17f, true, Paint.Align.CENTER))
+        y += 14f * k
 
         val out = Bitmap.createBitmap(bmp, 0, 0, W, minOf(y.toInt(), bmp.height))
         if (out !== bmp) bmp.recycle()
@@ -475,11 +476,7 @@ fun BillActions(app: com.mks.store.MksApp, s: AppSettings, billId: Long, modifie
                 if (printer.isNotBlank() && ThermalPrinter.needsPermission(ctx)) { askBt.launch(android.Manifest.permission.BLUETOOTH_CONNECT); return@PillButton }
                 scope.launch {
                     if (printer.isNotBlank()) {
-                        val r = makeBillPicture(app, s, billId, t.ta, ThermalPrinter.dots(s.raw["paper"])) ?: return@launch
-                        android.widget.Toast.makeText(ctx, t("Print ஆகுது…", "Printing…"), android.widget.Toast.LENGTH_SHORT).show()
-                        try { ThermalPrinter.print(ctx, printer, r.first) } catch (e: Exception) {
-                            android.widget.Toast.makeText(ctx, t("Printer கிடைக்கல. Printer on-ஆ, Bluetooth on-ஆ பாருங்க", "Printer not reachable. Check printer and Bluetooth are on"), android.widget.Toast.LENGTH_LONG).show()
-                        }
+                        PrintShow.printBill(ctx, app, s, billId, t.ta)
                     } else {
                         val r = makeBillPicture(app, s, billId, t.ta) ?: return@launch
                         try { BillImage.print(ctx, BillImage.toMono(r.first), billId) } catch (e: Exception) {

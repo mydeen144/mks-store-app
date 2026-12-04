@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -220,7 +221,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
             ) {
                 Icon(Icons.Filled.Person, contentDescription = null, tint = mk.primary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(p?.name ?: t("Customer", "Customer"), color = mk.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(if (p != null) 90.dp else 72.dp))
+                Text(p?.name ?: t("Customer", "Customer"), color = mk.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
             }
         }
 
@@ -299,7 +300,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).bounceClick(enabled = bill.lines.isNotEmpty()) { showCart = true }.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Label(t("🧾 ${bill.lines.size} பொருள் · பார்க்க தட்டு", "🧾 ${bill.lines.size} items · tap to see"))
+                Text(t("🧾 ${bill.lines.size} பொருள் · பார்க்க தட்டு", "🧾 ${bill.lines.size} items · tap to see"), color = mk.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(Fmt.rupees(Pricing.roundBill(bill.subtotal, s.roundStep)), color = mk.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             }
             PillButton(t("பணம் வாங்கு", "Take payment"), onClick = { nav.go(Screen.Payment) }, enabled = bill.lines.isNotEmpty(), height = 60.dp)
@@ -414,7 +415,7 @@ private fun CodePad(products: List<Product>, modifier: Modifier, onPick: (Produc
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                 ) {
                     Text(g.letter.toString(), color = if (sel) mk.onPrimary else mk.primary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text(if (t.ta) g.ta else g.en, color = if (sel) mk.onPrimary else mk.primary, fontSize = 10.sp, maxLines = 1)
+                    Text(if (t.ta) g.ta else g.en, color = if (sel) mk.onPrimary else mk.primary, fontSize = 12.sp, maxLines = 1)
                 }
             }
         }
@@ -491,19 +492,21 @@ private fun TileGrid(
                 val inBill = inBillQty[p.id].orEmpty()
                 val count = if (p.unitType == UnitType.PIECE) inBill.sumOf { it.qty } else inBill.size.toLong()
                 Box(
-                    Modifier.height(112.dp).clip(RoundedCornerShape(20.dp)).background(if (inBill.isNotEmpty()) mk.primaryBg else mk.card)
+                    Modifier.height(124.dp).clip(RoundedCornerShape(20.dp)).background(if (inBill.isNotEmpty()) mk.primaryBg else mk.card)
                         .combinedClickable(onClick = { onTap(p) }, onLongClick = { onLong(p) })
                 ) {
                     Column(Modifier.fillMaxSize().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Text(com.mks.store.domain.ItemCode.emojiOf(p), fontSize = 30.sp)
-                        Text(displayName(p, t.ta), color = mk.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (rate > 0) Fmt.rupees(rate) + Fmt.rateUnit(p.unitType) else t("விலை இல்ல", "No price"), color = if (rate > 0) mk.sub else mk.warningText, fontSize = 12.sp, maxLines = 1)
+                        Text(displayName(p, t.ta), color = mk.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, lineHeight = 16.sp,
+                            overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(if (rate > 0) Fmt.rupees(rate) + Fmt.rateUnit(p.unitType) else t("விலை இல்ல", "No price"), color = if (rate > 0) mk.primary else mk.warningText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     Text(p.code, color = mk.sub, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
                     if (count > 0) {
-                        Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(24.dp).clip(CircleShape).background(mk.primary), contentAlignment = Alignment.Center) {
-                            Text(count.toString(), color = mk.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                        // pieces: how many; weight: how much (500g)
+                        val badge = if (p.unitType == UnitType.PIECE) count.toString() else Fmt.qty(inBill.sumOf { it.qty }, p.unitType)
+                        Text(badge, color = mk.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(12.dp)).background(mk.primary).padding(horizontal = 7.dp, vertical = 3.dp))
                     }
                 }
             }
@@ -524,26 +527,22 @@ private fun CartRow(line: CartLine, ta: Boolean, modifier: Modifier, onEdit: () 
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(displayName(p, ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (amountMode) {
-                    Text(
-                        Fmt.rupees(line.amount) + " → " + Fmt.qty(line.qty, p.unitType) + t(" போடுங்க", " to give"),
-                        color = mk.primary, fontSize = 14.sp, fontWeight = FontWeight.Medium
-                    )
-                } else {
-                    Label(Fmt.qty(line.qty, p.unitType) + " × " + Fmt.rupees(line.sellRate) + Fmt.rateUnit(p.unitType) + if (special) t(" (சிறப்பு விலை)", " (special)") else "")
-                }
-                Text(t("✎ மாற்ற தொடுங்க", "✎ Tap to change"), color = mk.sub, fontSize = 11.sp)
+                Text(Fmt.qty(line.qty, p.unitType), color = if (amountMode) mk.primary else mk.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "× " + Fmt.rupees(line.sellRate) + Fmt.rateUnit(p.unitType) + (if (special) t(" · சிறப்பு விலை", " · special") else "") + "  ·  ✎",
+                    color = mk.sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             }
             if (p.unitType == UnitType.PIECE && !amountMode) {
-                IconBtn(Icons.Filled.Remove, "−", { onStep(-1) }, tint = mk.text, bg = mk.card2, size = 36.dp)
-                Text(line.qty.toString(), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp))
-                IconBtn(Icons.Filled.Add, "+", { onStep(1) }, tint = mk.onPrimary, bg = mk.primary, size = 36.dp)
-                Spacer(Modifier.width(8.dp))
+                IconBtn(Icons.Filled.Remove, "−", { onStep(-1) }, tint = mk.text, bg = mk.card2, size = 44.dp)
+                Text(line.qty.toString(), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp))
+                IconBtn(Icons.Filled.Add, "+", { onStep(1) }, tint = mk.onPrimary, bg = mk.primary, size = 44.dp)
+                Spacer(Modifier.width(16.dp))
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(Fmt.rupees(line.amount), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
-                IconBtn(Icons.Filled.Close, t("நீக்கு", "Remove"), onRemove, tint = mk.sub, bg = mk.card2, size = 32.dp)
+                IconBtn(Icons.Filled.Close, t("நீக்கு", "Remove"), onRemove, tint = mk.dangerText, bg = mk.dangerBg, size = 40.dp)
             }
         }
     }
@@ -633,55 +632,68 @@ fun AddItemDialog(p: Product, gramStep: Long, initial: CartLine? = null, onDismi
             Segmented(listOf(t("அளவு", "Quantity"), t("₹ தொகை", "₹ Amount")), if (amountMode) 1 else 0, { amountMode = it == 1; text = "" })
             Spacer(Modifier.height(12.dp))
         }
+        // which unit the number is in: big and clear
+        val isVol = p.unitType == UnitType.VOLUME
+        val bigName = if (isVol) t("லிட்டர்", "Litre") else t("கிலோ", "Kilo")
+        val smallName = if (isVol) "ml" else t("கிராம்", "Gram")
+        if (!amountMode && !isPiece) {
+            Segmented(listOf("$bigName ($big)", "$smallName ($small)"), if (bigUnit) 0 else 1, { bigUnit = it == 0; text = "" })
+            Spacer(Modifier.height(12.dp))
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 amountMode -> listOf(10L, 20L, 30L, 50L, 100L).forEach { r ->
-                    ChipBtn("₹$r") { text = r.toString() }
+                    ChipBtn("₹$r", selected = text == r.toString()) { text = r.toString() }
                 }
-                isPiece -> listOf(1, 2, 3, 5, 10).forEach { n -> ChipBtn("$n") { text = n.toString() } }
+                isPiece -> listOf(1, 2, 3, 5, 10).forEach { n -> ChipBtn("$n", selected = text == n.toString()) { text = n.toString() } }
                 else -> {
-                    ChipBtn("50$small") { bigUnit = false; text = "50" }
-                    ChipBtn("100$small") { bigUnit = false; text = "100" }
-                    ChipBtn(t("கால்", "¼")) { bigUnit = false; text = "250" }
-                    ChipBtn(t("அரை", "½")) { bigUnit = false; text = "500" }
-                    ChipBtn("1$big") { bigUnit = true; text = "1" }
-                    ChipBtn("2$big") { bigUnit = true; text = "2" }
+                    val q = if (bigUnit) Parse.decimal(text, 1000L) else Parse.decimal(text, 1L)
+                    listOf(
+                        50L to "50 $small", 100L to "100 $small",
+                        250L to (if (isVol) t("கால் லிட்டர்", "¼ L") else t("கால் கிலோ", "¼ kg")) + " (250$small)",
+                        500L to (if (isVol) t("அரை லிட்டர்", "½ L") else t("அரை கிலோ", "½ kg")) + " (500$small)",
+                        1000L to "1 $big", 2000L to "2 $big"
+                    ).forEach { (g, label) ->
+                        ChipBtn(label, selected = q == g) {
+                            if (g >= 1000) { bigUnit = true; text = (g / 1000).toString() } else { bigUnit = false; text = g.toString() }
+                        }
+                    }
                 }
             }
         }
         Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                MkField(
-                    text, { text = it },
-                    when {
-                        amountMode -> t("தொகை", "Amount")
-                        isPiece -> t("எண்ணிக்கை", "Count")
-                        else -> t("அளவு", "Quantity")
-                    },
-                    keyboard = if (isPiece) KeyboardType.Number else KeyboardType.Decimal,
-                    suffix = when {
-                        amountMode -> "₹"
-                        isPiece -> "pcs"
-                        bigUnit -> big
-                        else -> small
-                    }
-                )
-            }
-            if (!amountMode && !isPiece) {
-                Spacer(Modifier.width(8.dp))
-                ChipBtn(if (bigUnit) small else big) { bigUnit = !bigUnit; text = "" }
-            }
-        }
+        MkField(
+            text, { text = it },
+            when {
+                amountMode -> t("தொகை", "Amount")
+                isPiece -> t("எண்ணிக்கை", "Count")
+                bigUnit -> t("அளவு ($bigName)", "Quantity ($bigName)")
+                else -> t("அளவு ($smallName)", "Quantity ($smallName)")
+            },
+            keyboard = if (isPiece) KeyboardType.Number else KeyboardType.Decimal,
+            suffix = when {
+                amountMode -> "₹"
+                isPiece -> t("எண்", "pcs")
+                bigUnit -> big
+                else -> small
+            },
+            big = true
+        )
         Spacer(Modifier.height(12.dp))
-        val preview = when {
-            line == null -> " "
-            amountMode -> Fmt.qty(line.qty, p.unitType) + t(" போடுங்க", " to give")
-            else -> Fmt.rupees(line.amount)
-        }
-        Text(preview, color = mk.primary, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        // the result: both the weight and the money, in big type
+        if (line != null) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(mk.primaryBg).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(Fmt.qty(line.qty, p.unitType), color = mk.text, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("=", color = mk.sub, fontSize = 22.sp, modifier = Modifier.padding(horizontal = 8.dp))
+                Text(Fmt.rupees(line.amount), color = mk.primary, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            }
+        } else Spacer(Modifier.height(56.dp))
         if (line != null && line.qty > p.currentStock) {
-            Text(t("Stock-ல இவ்வளவு இல்ல", "Not enough stock"), color = mk.warningText, fontSize = 14.sp)
+            Spacer(Modifier.height(8.dp))
+            com.mks.store.ui.WarnBox(t("Stock-ல இவ்வளவு இல்ல", "Not enough stock"))
         }
         Spacer(Modifier.height(10.dp))
         if (showPrice) {
