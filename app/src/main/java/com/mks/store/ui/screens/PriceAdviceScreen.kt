@@ -1,5 +1,7 @@
 package com.mks.store.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,7 +51,7 @@ fun PriceAdviceScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val scope = rememberCoroutineScope()
-    val all by app.products.collectAsState()
+    val all by app.products.collectAsStateWithLifecycle()
     val products = s.visible(all)
     var skipped by remember { mutableStateOf(setOf<Long>()) }
     var refresh by remember { mutableStateOf(0) }

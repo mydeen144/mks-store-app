@@ -1,5 +1,7 @@
 package com.mks.store.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -93,7 +95,7 @@ import kotlinx.coroutines.launch
 fun StockScreen(app: MksApp, s: AppSettings, nav: Nav, lowOnly: Boolean) {
     val mk = LocalMk.current
     val t = LocalTx.current
-    val allP by app.products.collectAsState()
+    val allP by app.products.collectAsStateWithLifecycle()
     val products = s.visible(allP)
     var filter by remember { mutableStateOf(if (lowOnly) 1 else 0) }
     var q by remember { mutableStateOf("") }
@@ -586,7 +588,7 @@ fun TodayPriceScreen(app: MksApp, s: AppSettings, nav: Nav, missingOnly: Boolean
     val t = LocalTx.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val allP by app.products.collectAsState()
+    val allP by app.products.collectAsStateWithLifecycle()
     val products = s.visible(allP)
     // 0 = daily items, 1 = items with no price yet, 2 = all
     var mode by remember { mutableStateOf(if (missingOnly) 1 else 0) }
@@ -746,7 +748,7 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var prefillAmount by remember { mutableStateOf(0L) }
     var newItem by remember { mutableStateOf<VoiceParser.Heard?>(null) }
     var paid by remember { mutableStateOf("") }
-    val products by app.products.collectAsState()
+    val products by app.products.collectAsStateWithLifecycle()
 
     // Voice: "கத்திரிக்காய் 2.5 கிலோ 100 ரூபா" adds the line straight away
     var heardText by remember { mutableStateOf("") }
@@ -939,7 +941,7 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav, waste: Boolean = false)
     val value = if (p != null && q != null) Pricing.amountFor(p.costPaise, q, p.unitType) else null
     val month = remember { com.mks.store.domain.Days.month() }
     val recent by rememberFlow(moveType, initial = emptyList<com.mks.store.data.StockMove>()) { app.db.dao().observeMovesOfType(moveType, month.first, month.second) }
-    val products by app.products.collectAsState()
+    val products by app.products.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
         Header(
@@ -1121,7 +1123,7 @@ fun PurchasesScreen(app: MksApp, nav: Nav) {
     val t = LocalTx.current
     val scope = rememberCoroutineScope()
     val list by rememberFlow(initial = emptyList<com.mks.store.data.Purchase>()) { app.db.dao().observePurchaseList() }
-    val products by app.products.collectAsState()
+    val products by app.products.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf<com.mks.store.data.Purchase?>(null) }
     var items by remember { mutableStateOf<List<com.mks.store.data.PurchaseItem>>(emptyList()) }
     var supplier by remember { mutableStateOf<Party?>(null) }

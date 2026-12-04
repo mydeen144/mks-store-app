@@ -1,5 +1,7 @@
 package com.mks.store.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -92,7 +94,7 @@ fun reminderText(t: Tx, shop: String, name: String, balance: Long): String =
 fun ProductPickerDialog(app: MksApp, onPick: (Product) -> Unit, onDismiss: () -> Unit) {
     val mk = LocalMk.current
     val t = LocalTx.current
-    val products by app.products.collectAsState()
+    val products by app.products.collectAsStateWithLifecycle()
     var q by remember { mutableStateOf("") }
     var addNew by remember { mutableStateOf(false) }
     val list = if (q.isBlank()) products else VoiceParser.search(q, products, 30)

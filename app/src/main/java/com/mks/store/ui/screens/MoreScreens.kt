@@ -1,5 +1,7 @@
 package com.mks.store.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
@@ -166,7 +168,7 @@ fun ToBuyScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val t = LocalTx.current
     val ctx = LocalContext.current
     val low by rememberFlow(s.lowPct, initial = emptyList<Product>()) { app.db.dao().observeLowStock(s.lowPct) }
-    val all by app.products.collectAsState()
+    val all by app.products.collectAsStateWithLifecycle()
     // productId -> quantity text (in kg / L / pcs)
     val qty = remember { mutableStateMapOf<Long, String>() }
     val off = remember { mutableStateMapOf<Long, Boolean>() }

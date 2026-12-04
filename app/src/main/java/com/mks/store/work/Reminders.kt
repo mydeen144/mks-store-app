@@ -137,25 +137,27 @@ object Reminders {
         val row = dao.dayClose(today)
         if (row?.leave == true) return
 
-        // festival note, once a day
+        // Morning: festival, low stock and Day In go out as ONE notification
+        val morning = ArrayList<String>()
         if (mins >= DAY_IN_MIN && dao.setting("fest_note") != today.toString()) {
             val soon = Festivals.between(today, Days.addDays(tomorrow, 1)) +
                 dao.specialDays(today, Days.addDays(tomorrow, 1)).map { Festivals.Special(it.day, it.title, it.title, it.items, it.items) }
             val f = soon.firstOrNull()
             if (f != null) {
                 val whenTxt = if (f.day == today) t("இன்று", "Today") else t("நாளை", "Tomorrow")
-                notify(
-                    ctx, ID_FEST, "$whenTxt ${if (ta) f.ta else f.en}",
-                    t("இவை அதிகம் போகும்: ", "These sell more: ") + (if (ta) f.itemsTa else f.itemsEn) + t(". கொஞ்சம் கூட வாங்கிக்கோங்க.", ". Buy a little extra."),
-                    OPEN_DAY_IN
-                )
+                morning += "🎉 $whenTxt ${if (ta) f.ta else f.en}: " + t("அதிகம் போகும்: ", "sells more: ") + (if (ta) f.itemsTa else f.itemsEn)
             }
             dao.putSetting(com.mks.store.data.Setting("fest_note", today.toString()))
             // morning: what is low
             val pct = dao.setting("low_pct")?.toIntOrNull() ?: com.mks.store.domain.StockLevel.DEFAULT_PCT
             val low = dao.products().filter { com.mks.store.domain.StockLevel.isLow(it.currentStock, it.minStock, it.fullStock, pct) }
-            lowStock(ctx, low.map { if (ta) it.nameTa.ifBlank { it.nameEn } else it.nameEn.ifBlank { it.nameTa } }, pct, ta)
+            val names = low.map { if (ta) it.nameTa.ifBlank { it.nameEn } else it.nameEn.ifBlank { it.nameTa } }
+            if (names.isNotEmpty()) morning += "📦 " + t("Stock குறைவு: ", "Low stock: ") + names.take(5).joinToString(", ") + if (names.size > 5) " +${names.size - 5}" else ""
+            if (row != null && morning.isNotEmpty()) notify(ctx, ID_FEST, t("இன்றைய குறிப்பு", "Today's note"), morning.joinToString("\n"), OPEN_DAY_IN)
         }
+
+        // A Drive copy that waited for WiFi / charging
+        try { com.mks.store.security.DailyExport.uploadPending(app) } catch (_: Exception) { }
 
         // Last slot of the day: save the day even if Day Out was missed
         if (mins >= 23 * 60 + 25 && dao.setting("export_day") != today.toString()) {
@@ -164,7 +166,8 @@ object Reminders {
 
         val dayInDone = row != null
         if (mins >= DAY_IN_MIN && !dayInDone) {
-            notify(ctx, ID_DAY_IN, t("Day In பண்ணுங்க", "Time for Day In"), t("கடை திறந்தாச்சா? கல்லா பணத்தை எண்ணி Day In பண்ணுங்க.", "Shop open? Count the drawer and do Day In."), OPEN_DAY_IN)
+            val ask = t("கடை திறந்தாச்சா? கல்லா பணத்தை எண்ணி Day In பண்ணுங்க.", "Shop open? Count the drawer and do Day In.")
+            notify(ctx, ID_DAY_IN, t("Day In பண்ணுங்க", "Time for Day In"), (morning + ask).joinToString("\n"), OPEN_DAY_IN)
         } else if (mins >= DAY_OUT_MIN && dayInDone && row?.closedAt == null) {
             notify(ctx, ID_DAY_OUT, t("Day Out பண்ணுங்க", "Time for Day Out"), t("இன்றைய கணக்கை பார்த்து, கல்லா எண்ணி Day Out பண்ணுங்க.", "Check today's accounts, count the drawer and do Day Out."), OPEN_DAY_OUT)
         }

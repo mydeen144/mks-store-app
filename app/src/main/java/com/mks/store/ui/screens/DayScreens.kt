@@ -1,5 +1,7 @@
 package com.mks.store.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -311,7 +313,7 @@ fun BuyListScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
     var source by remember { mutableStateOf<Long?>(null) }
     var lines by remember { mutableStateOf<List<Triple<Product, Long, Long>>>(emptyList()) } // product, sold, suggest
     val qty = remember { mutableStateMapOf<Long, String>() }
-    val products by app.products.collectAsState()
+    val products by app.products.collectAsStateWithLifecycle()
     var tab by remember { mutableStateOf(0) }
     var pick by remember { mutableStateOf(false) }
 

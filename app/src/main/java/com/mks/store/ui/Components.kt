@@ -1,5 +1,7 @@
 package com.mks.store.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -69,7 +71,8 @@ import kotlinx.coroutines.flow.Flow
 @Composable
 fun <T> rememberFlow(vararg keys: Any?, initial: T, block: () -> Flow<T>): State<T> {
     val flow = remember(*keys) { block() }
-    return flow.collectAsState(initial = initial)
+    // stops reading the database while the app is in the background (saves battery)
+    return flow.collectAsStateWithLifecycle(initial)
 }
 
 /** Springy press feedback (Material 3 Expressive feel). */

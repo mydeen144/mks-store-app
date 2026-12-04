@@ -12,6 +12,9 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Text
@@ -176,7 +179,10 @@ class BillingState {
 @Composable
 fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit, openTarget: String? = null, onOpened: () -> Unit = {}) {
     val settingsList by rememberFlow(initial = null as List<Setting>?) { app.db.dao().observeSettings() }
-    MksTheme(dark = isSystemInDarkTheme()) {
+    // App's own light / dark choice (dark = pure black, cheapest on AMOLED screens)
+    val themePick = settingsList?.firstOrNull { it.k == "theme" }?.v
+    val systemDark = isSystemInDarkTheme()
+    MksTheme(dark = when (themePick) { "dark" -> true; "light" -> false; else -> systemDark }) {
         val mk = LocalMk.current
         val list = settingsList
         Box(Modifier.fillMaxSize().background(mk.bg)) {
@@ -196,16 +202,52 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit, openTarget: Stri
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFFFFD54F)).padding(vertical = 4.dp)
                     )
-                    Box(Modifier.fillMaxSize()) {
+                    // Rest screen: after 3 minutes untouched, go black (screen stays on, battery barely used)
+                    var lastTouch by remember { mutableStateOf(System.currentTimeMillis()) }
+                    var resting by remember { mutableStateOf(false) }
+                    val restOn = settings.raw["idle_screen"] != "0"
+                    LaunchedEffect(lastTouch, restOn, locked) {
+                        resting = false
+                        if (restOn && !locked) { kotlinx.coroutines.delay(3 * 60_000L); resting = true }
+                    }
+                    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                val n = System.currentTimeMillis()
+                                if (n - lastTouch > 1000) lastTouch = n
+                            }
+                        }
+                    }) {
                         if (locked) LockScreen(app, onUnlock) else MainNav(app, settings, openTarget, onOpened)
                         if (!locked) UndoBar()
                         if (splash) SplashOverlay { splash = false }
                         if (!splash) CrashReport(app)
                         PrintOverlay()
+                        if (resting) RestScreen(app) { lastTouch = System.currentTimeMillis(); resting = false }
                     }
                     }
                 }
             }
+        }
+    }
+}
+
+/** Black screen with only today's sales and the time; any touch wakes the app. */
+@Composable
+private fun RestScreen(app: MksApp, onWake: () -> Unit) {
+    val today = remember { com.mks.store.domain.Days.today() }
+    val sales by rememberFlow(initial = 0L) { app.db.dao().observeSales(today.first, today.second) }
+    val ta = LocalTx.current.ta
+    Box(
+        Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)
+            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { onWake() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(java.text.SimpleDateFormat("h:mm a", java.util.Locale.ENGLISH).format(java.util.Date()), color = androidx.compose.ui.graphics.Color(0xFF8A8A8E), fontSize = 40.sp)
+            Text((if (ta) "இன்றைய விற்பனை " else "Today's sales ") + com.mks.store.domain.Fmt.rupees(sales), color = androidx.compose.ui.graphics.Color(0xFF6E6E73), fontSize = 18.sp)
+            Text(if (ta) "தொட்டா திறக்கும்" else "Touch to open", color = androidx.compose.ui.graphics.Color(0xFF48484A), fontSize = 14.sp)
         }
     }
 }
@@ -289,7 +331,18 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
         }
         Backup.autoBackup(app)
     }
-    LaunchedEffect(Unit) { UpdateState.available = com.mks.store.security.Updater.check(app) }
+    // Look for an update once a day (and again only if one was found today)
+    LaunchedEffect(Unit) {
+        val dao = app.db.dao()
+        val today = com.mks.store.domain.Days.today().first.toString()
+        if (dao.setting("update_day") != today || dao.setting("update_found") == today) {
+            val u = com.mks.store.security.Updater.check(app)
+            UpdateState.available = u
+            app.repo.put("update_day", today)
+            app.repo.put("update_found", if (u != null) today else "")
+        }
+        runCatching { com.mks.store.security.DailyExport.uploadPending(app) }
+    }
 
     // Tablets: keep a comfortable reading width, centred
     Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {

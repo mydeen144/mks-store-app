@@ -144,7 +144,23 @@ object Drive {
  * Saved: the locked full backup, the day's PDF report and an Excel (CSV) sheet.
  */
 object DailyExport {
-    suspend fun run(app: MksApp, day: Long, ta: Boolean, counted: Long? = null): String? = withContext(Dispatchers.IO) {
+    /** WiFi (or any unmetered network) or charging: the radio cost of an upload is small then. */
+    fun goodTimeToUpload(ctx: Context): Boolean {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val unmetered = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+        val bm = ctx.getSystemService(android.os.BatteryManager::class.java)
+        return unmetered || bm?.isCharging == true
+    }
+
+    /** A Drive upload that waited for WiFi / charging: do it now if the time is right. */
+    suspend fun uploadPending(app: MksApp) {
+        val day = app.db.dao().setting("drive_pending")?.toLongOrNull() ?: return
+        if (!goodTimeToUpload(app)) return
+        run(app, day, app.db.dao().setting("lang") != "en", force = true)
+    }
+
+    suspend fun run(app: MksApp, day: Long, ta: Boolean, counted: Long? = null, force: Boolean = false): String? = withContext(Dispatchers.IO) {
         if (com.mks.store.TestMode.on(app)) return@withContext null
         val dao = app.db.dao()
         val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).format(java.util.Date(day))
@@ -169,9 +185,12 @@ object DailyExport {
         // 1. phone folder
         try { for ((n, m, b) in files) savePhone(app, n, m, b) } catch (e: Exception) { problem = "phone: " + e.javaClass.simpleName }
         // 2. Drive
-        if (dao.setting("drive_on") == "1") {
+        if (dao.setting("drive_on") == "1" && !force && !goodTimeToUpload(app)) {
+            // on mobile data and not charging: keep it for WiFi / charging (phone copy is already saved)
+            dao.putSetting(Setting("drive_pending", day.toString()))
+        } else if (dao.setting("drive_on") == "1") {
             when (val a = Drive.authorize(app)) {
-                is Drive.Auth.Token -> try { Drive.uploadAll(app, a.value, files) } catch (e: Exception) { problem = "drive: " + (e.message ?: e.javaClass.simpleName) }
+                is Drive.Auth.Token -> try { Drive.uploadAll(app, a.value, files); dao.putSetting(Setting("drive_pending", "")) } catch (e: Exception) { problem = "drive: " + (e.message ?: e.javaClass.simpleName) }
                 is Drive.Auth.NeedsUser -> problem = "drive: sign in again"
                 is Drive.Auth.Failed -> problem = "drive: " + a.reason
             }

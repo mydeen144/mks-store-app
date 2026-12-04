@@ -217,6 +217,19 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 Segmented(opts.map { "$it%" }, opts.indexOf(s.lowPct).let { if (it < 0) 2 else it }, { i -> scope.launch { app.putSetting("low_pct", opts[i].toString()) } })
             }
 
+            if (group == 0) Section(t("திரை (battery மிச்சம்)", "Screen (saves battery)")) {
+                Label(t("கருப்பு = AMOLED screen-ல battery மிச்சம்", "Dark = saves battery on AMOLED screens"))
+                Spacer(Modifier.height(6.dp))
+                val modes = listOf("system", "dark", "light")
+                Segmented(listOf(t("Phone போல", "Like phone"), t("கருப்பு", "Dark"), t("வெள்ளை", "Light")),
+                    modes.indexOf(s.raw["theme"] ?: "system").coerceAtLeast(0), { i -> scope.launch { app.putSetting("theme", modes[i]) } })
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(t("3 நிமிஷம் தொடலைன்னா ஓய்வு திரை (கருப்பு)", "Rest screen after 3 min untouched (black)"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = s.raw["idle_screen"] != "0", onCheckedChange = { on -> scope.launch { app.putSetting("idle_screen", if (on) "1" else "0") } })
+                }
+            }
+
             if (group == 0) Section(t("பழம் பகுதி", "Fruit section")) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(t("பழங்களை காட்டு (பில், Stock, விலை)", "Show fruit (bill, stock, prices)"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
@@ -325,7 +338,7 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                     PillButton(t("இப்போ சேமி", "Save now"), enabled = !busy, onClick = {
                         busy = true
                         scope.launch {
-                            val err = com.mks.store.security.DailyExport.run(app, com.mks.store.domain.Days.today().first, t.ta)
+                            val err = com.mks.store.security.DailyExport.run(app, com.mks.store.domain.Days.today().first, t.ta, force = true)
                             busy = false
                             toast(if (err == null) t("சேமிச்சாச்சு ✓", "Saved ✓") else t("சேமிப்பு பிரச்சனை: ", "Save problem: ") + err)
                         }

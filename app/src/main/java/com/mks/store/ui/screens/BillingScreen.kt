@@ -1,5 +1,7 @@
 package com.mks.store.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -104,7 +106,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     val t = LocalTx.current
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val allProducts by app.products.collectAsState()
+    val allProducts by app.products.collectAsStateWithLifecycle()
     val products = remember(allProducts, s.showFruit) { s.visible(allProducts) }
     // how often each item was bought in the last 30 days: most-sold tiles come first
     val since = remember { System.currentTimeMillis() - 30L * 24 * 3600 * 1000 }
