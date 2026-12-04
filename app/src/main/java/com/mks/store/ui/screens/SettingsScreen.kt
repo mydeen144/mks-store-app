@@ -83,12 +83,18 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
             val mail = com.mks.store.security.Drive.email(token)
             app.putSetting("drive_email", mail.orEmpty())
             Toast.makeText(ctx, t("Drive இணைஞ்சது ✓ ", "Drive connected ✓ ") + (mail ?: ""), Toast.LENGTH_SHORT).show()
-            // save once now, so the "MKS Store" folder shows up in Drive straight away
-            if (!com.mks.store.TestMode.on(app)) {
+            // make the "MKS Store" folder now, so it shows in Drive straight away (also in test mode)
+            val folderErr = runCatching {
+                com.mks.store.security.Drive.withToken(app, token) { tok -> com.mks.store.security.Drive.ensureFolder(app, tok) }
+            }.exceptionOrNull()
+            if (folderErr != null) {
+                Toast.makeText(ctx, t("Drive folder உருவாக்க முடியல: ", "Could not make the Drive folder: ") + (folderErr.message ?: folderErr.javaClass.simpleName), Toast.LENGTH_LONG).show()
+                app.putSetting("export_error", "drive: " + (folderErr.message ?: folderErr.javaClass.simpleName))
+            } else if (!com.mks.store.TestMode.on(app)) {
                 val err = com.mks.store.security.DailyExport.run(app, com.mks.store.domain.Days.today().first, t.ta, force = true)
                 Toast.makeText(ctx, if (err == null) t("Drive-ல \"MKS Store\" folder-ல சேமிச்சாச்சு ✓", "Saved to the \"MKS Store\" folder in Drive ✓")
                     else t("சேமிப்பு பிரச்சனை: ", "Save problem: ") + err, Toast.LENGTH_LONG).show()
-            }
+            } else Toast.makeText(ctx, t("Drive-ல \"MKS Store\" folder தயார் ✓ (Test mode-ல files சேமிக்காது)", "\"MKS Store\" folder ready in Drive ✓ (no files in test mode)"), Toast.LENGTH_LONG).show()
         }
     }
     var unlinkAsk by remember { mutableStateOf(false) }
@@ -349,7 +355,8 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                     com.mks.store.ui.WarnBox(t("Test mode-ல Drive-க்கும் phone folder-க்கும் எதுவும் சேமிக்காது. உண்மையான கணக்குக்கு Test mode-ஐ off பண்ணுங்க.",
                         "In test mode nothing is saved to Drive or the phone folder. Turn test mode off for real records."))
                 }
-                if (exportAt != null) Label(t("கடைசி சேமிப்பு: ", "Last save: ") + Fmt.dateTime(exportAt) + if (exportErr.isNotBlank()) " · ⚠ $exportErr" else " ✓")
+                if (exportAt != null) Label(t("கடைசி சேமிப்பு: ", "Last save: ") + Fmt.dateTime(exportAt) + if (exportErr.isNotBlank()) "" else " ✓")
+                if (exportErr.isNotBlank()) Text("⚠ $exportErr", color = mk.dangerText, fontSize = 14.sp)
                 Spacer(Modifier.height(8.dp))
                 if (!driveLinked) PillButton(t("Google-ல sign in பண்ணி Drive இணை", "Sign in with Google for Drive"),
                     onClick = { driveForRestore = false; connectDrive() }, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())

@@ -111,16 +111,38 @@ object Drive {
 
     private fun findId(token: String, query: String): String? {
         val (code, body) = http("GET", "https://www.googleapis.com/drive/v3/files?fields=files(id,name)&orderBy=name%20desc&q=" + q(query), token)
-        if (code !in 200..299) throw IllegalStateException("Drive $code")
+        if (code !in 200..299) throw DriveError(code, "Drive find", body)
         val files = JSONObject(String(body)).optJSONArray("files") ?: return null
         return if (files.length() > 0) files.getJSONObject(0).getString("id") else null
+    }
+
+    /** A Drive error with its HTTP code, so the owner sees what went wrong. */
+    class DriveError(val code: Int, what: String, body: ByteArray) :
+        IllegalStateException("$what $code" + runCatching {
+            JSONObject(String(body)).optJSONObject("error")?.optString("message")?.take(120)?.let { ": $it" }.orEmpty()
+        }.getOrDefault(""))
+
+    /** Makes (or finds) the "MKS Store" folder; returns its id. */
+    suspend fun ensureFolder(app: MksApp, token: String): String = withContext(Dispatchers.IO) { folderId(app, token) }
+
+    /**
+     * Runs a Drive job; if Google says the saved token is old (401), drops it,
+     * gets a fresh one quietly and tries once more.
+     */
+    suspend fun <T> withToken(ctx: Context, token: String, job: suspend (String) -> T): T = try {
+        job(token)
+    } catch (e: DriveError) {
+        if (e.code != 401) throw e
+        withContext(Dispatchers.IO) { runCatching { com.google.android.gms.auth.GoogleAuthUtil.clearToken(ctx, token) } }
+        val fresh = authorize(ctx) as? Auth.Token ?: throw IllegalStateException("sign in again")
+        job(fresh.value)
     }
 
     private fun folderId(app: MksApp, token: String): String {
         findId(token, "name='$FOLDER' and mimeType='application/vnd.google-apps.folder' and trashed=false")?.let { return it }
         val meta = JSONObject().put("name", FOLDER).put("mimeType", "application/vnd.google-apps.folder").toString().toByteArray()
         val (code, body) = http("POST", "https://www.googleapis.com/drive/v3/files?fields=id", token, meta, "application/json; charset=UTF-8")
-        if (code !in 200..299) throw IllegalStateException("Drive folder $code")
+        if (code !in 200..299) throw DriveError(code, "Drive folder", body)
         return JSONObject(String(body)).getString("id")
     }
 
@@ -128,8 +150,8 @@ object Drive {
     private fun upload(token: String, folder: String, name: String, mime: String, data: ByteArray) {
         val existing = findId(token, "name='${name.replace("'", "\\'")}' and '$folder' in parents and trashed=false")
         if (existing != null) {
-            val (code, _) = http("PATCH", "https://www.googleapis.com/upload/drive/v3/files/$existing?uploadType=media", token, data, mime)
-            if (code !in 200..299) throw IllegalStateException("Drive update $code")
+            val (code, b) = http("PATCH", "https://www.googleapis.com/upload/drive/v3/files/$existing?uploadType=media", token, data, mime)
+            if (code !in 200..299) throw DriveError(code, "Drive update", b)
             return
         }
         val boundary = "mks" + System.nanoTime()
@@ -138,8 +160,8 @@ object Drive {
         out.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: $mime\r\n\r\n".toByteArray())
         out.write(data)
         out.write("\r\n--$boundary--\r\n".toByteArray())
-        val (code, _) = http("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", token, out.toByteArray(), "multipart/related; boundary=$boundary")
-        if (code !in 200..299) throw IllegalStateException("Drive upload $code")
+        val (code, b) = http("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", token, out.toByteArray(), "multipart/related; boundary=$boundary")
+        if (code !in 200..299) throw DriveError(code, "Drive upload", b)
     }
 
     data class Remote(val id: String, val name: String)
@@ -198,31 +220,37 @@ object DailyExport {
         val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).format(java.util.Date(day))
         val files = ArrayList<Triple<String, String, ByteArray>>()
         var problem: String? = null
+        // each piece on its own: one failing must not stop the others (or the Drive folder)
         try {
             val settings = dao.observeSettings().first().associate { it.k to it.v }
             val s = com.mks.store.ui.AppSettings.from(com.mks.store.SharedSettings.merge(app, settings))
             val report = com.mks.store.ui.collectDayReport(app, day)
-            val pdf = com.mks.store.ui.DayReportPdf.write(app, com.mks.store.ui.shopInfo(s), report, counted, ta)
-            files.add(Triple("MKS_report_$date.pdf", "application/pdf", pdf.readBytes()))
+            try {
+                val pdf = com.mks.store.ui.DayReportPdf.write(app, com.mks.store.ui.shopInfo(s), report, counted, ta)
+                files.add(Triple("MKS_report_$date.pdf", "application/pdf", pdf.readBytes()))
+            } catch (e: Exception) { problem = "pdf: " + e.javaClass.simpleName }
             files.add(Triple("MKS_sheet_$date.csv", "text/csv", com.mks.store.ui.DayCsv.make(report, ta).toByteArray(Charsets.UTF_8)))
+        } catch (e: Exception) { problem = "report: " + e.javaClass.simpleName }
+        try {
             val pwd = app.secure.backupPassword()
             if (pwd != null) {
                 app.db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
                 val enc = Backup.encrypt(app.getDatabasePath(AppDatabase.fileName(app)).readBytes(), pwd)
                 files.add(Triple("MKS_backup_$date.mksb", "application/octet-stream", enc))
             } else problem = "no backup password"
-        } catch (e: Exception) {
-            return@withContext "prepare: " + e.javaClass.simpleName
-        }
+        } catch (e: Exception) { problem = "backup: " + e.javaClass.simpleName }
         // 1. phone folder
-        try { for ((n, m, b) in files) savePhone(app, n, m, b) } catch (e: Exception) { problem = "phone: " + e.javaClass.simpleName }
+        try { for ((n, m, b) in files) savePhone(app, n, m, b) } catch (e: Exception) { if (problem == null) problem = "phone: " + e.javaClass.simpleName }
         // 2. Drive
         if (driveOn(app) && !force && !goodTimeToUpload(app)) {
             // on mobile data and not charging: keep it for WiFi / charging (phone copy is already saved)
             dao.putSetting(Setting("drive_pending", day.toString()))
         } else if (driveOn(app)) {
             when (val a = Drive.authorize(app)) {
-                is Drive.Auth.Token -> try { Drive.uploadAll(app, a.value, files); dao.putSetting(Setting("drive_pending", "")) } catch (e: Exception) { problem = "drive: " + (e.message ?: e.javaClass.simpleName) }
+                is Drive.Auth.Token -> try {
+                    Drive.withToken(app, a.value) { tok -> Drive.uploadAll(app, tok, files) }
+                    dao.putSetting(Setting("drive_pending", ""))
+                } catch (e: Exception) { problem = "drive: " + (e.message ?: e.javaClass.simpleName) }
                 is Drive.Auth.NeedsUser -> problem = "drive: sign in again"
                 is Drive.Auth.Failed -> problem = "drive: " + a.reason
             }
