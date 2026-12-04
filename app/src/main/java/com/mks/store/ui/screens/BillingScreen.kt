@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,7 +103,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     val t = LocalTx.current
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val allProducts by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    val allProducts by app.products.collectAsState()
     val products = remember(allProducts, s.showFruit) { s.visible(allProducts) }
     // how often each item was bought in the last 30 days: most-sold tiles come first
     val since = remember { System.currentTimeMillis() - 30L * 24 * 3600 * 1000 }
@@ -238,8 +239,14 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         Box(Modifier.weight(1f)) {
             when {
                 query.isNotBlank() -> {
-                    val byCode = com.mks.store.domain.ItemCode.find(query, products)
-                    val found = listOfNotNull(byCode) + VoiceParser.search(query, products).filter { it != byCode }
+                    // Search off the main thread, after a short pause in typing
+                    val found by androidx.compose.runtime.produceState(initialValue = emptyList<Product>(), query, products) {
+                        kotlinx.coroutines.delay(120)
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            val byCode = com.mks.store.domain.ItemCode.find(query, products)
+                            listOfNotNull(byCode) + VoiceParser.search(query, products).filter { it != byCode }
+                        }
+                    }
                     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(found, key = { it.id }) { p ->
                             MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = { adding = p }) {
@@ -454,6 +461,8 @@ private fun TileGrid(
     var cat by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf(false) }
     val sold = remember(stats) { stats.associate { it.productId to it.bills } }
+    // how much of each item is already in the bill, worked out once per change (not per tile)
+    val inBillQty = bill.lines.groupBy { it.product.id }
     val shown = remember(products, sold, cat, picked) {
         if (!picked) {
             val top = products.filter { (sold[it.id] ?: 0) > 0 }.sortedByDescending { sold[it.id] ?: 0 }.take(24)
@@ -476,10 +485,10 @@ private fun TileGrid(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(shown.size, key = { shown[it].id }) { i ->
+            items(shown.size, key = { shown[it].id }, contentType = { 0 }) { i ->
                 val p = shown[i]
                 val rate = sellRateOf(p)
-                val inBill = bill.lines.filter { it.product.id == p.id }
+                val inBill = inBillQty[p.id].orEmpty()
                 val count = if (p.unitType == UnitType.PIECE) inBill.sumOf { it.qty } else inBill.size.toLong()
                 Box(
                     Modifier.height(112.dp).clip(RoundedCornerShape(20.dp)).background(if (inBill.isNotEmpty()) mk.primaryBg else mk.card)

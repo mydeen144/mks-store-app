@@ -680,10 +680,19 @@ object VoiceParser {
 
     // ---------------- product matching (search box and tests) ----------------
 
-    fun norm(s: String): String = s.lowercase().replace(Regex("[\\s.,'\\-_/]"), "")
+    private val NORM_RX = Regex("[\\s.,'\\-_/]")
+    fun norm(s: String): String = s.lowercase().replace(NORM_RX, "")
 
-    fun namesOf(p: Product): List<String> =
-        (listOf(p.nameTa, p.nameEn) + p.aliases.split(',')).map { norm(it) }.filter { it.isNotEmpty() }
+    /** Cleaned names per item, worked out once and reused until the item's names change. */
+    private val nameCache = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, List<String>>>()
+
+    fun namesOf(p: Product): List<String> {
+        val key = p.nameTa + "|" + p.nameEn + "|" + p.aliases
+        nameCache[p.id]?.let { if (it.first == key) return it.second }
+        val names = (listOf(p.nameTa, p.nameEn) + p.aliases.split(',')).map { norm(it) }.filter { it.isNotEmpty() }
+        if (p.id != 0L) nameCache[p.id] = key to names
+        return names
+    }
 
     /** Score 0..1 of how well [q] matches [n]. */
     fun score(q: String, n: String): Double {

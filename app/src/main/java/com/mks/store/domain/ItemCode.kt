@@ -76,8 +76,16 @@ object ItemCode {
     }
 
     /** A picture for the tile: the owner's choice, else a guess from the name or group. */
+    private val emojiCache = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, String>>()
+
     fun emojiOf(p: Product): String {
         if (p.emoji.isNotBlank()) return p.emoji
+        val key = p.nameTa + "|" + p.nameEn + "|" + p.aliases + "|" + p.category
+        emojiCache[p.id]?.let { if (it.first == key) return it.second }
+        return guessEmoji(p).also { if (p.id != 0L) emojiCache[p.id] = key to it }
+    }
+
+    private fun guessEmoji(p: Product): String {
         val n = (p.nameTa + " " + p.nameEn + " " + p.aliases).lowercase()
         for ((keys, e) in known) if (keys.any { it in n }) return e
         return when (p.category) {

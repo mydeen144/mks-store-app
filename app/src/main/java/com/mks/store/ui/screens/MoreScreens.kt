@@ -29,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -165,7 +166,7 @@ fun ToBuyScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val t = LocalTx.current
     val ctx = LocalContext.current
     val low by rememberFlow(s.lowPct, initial = emptyList<Product>()) { app.db.dao().observeLowStock(s.lowPct) }
-    val all by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    val all by app.products.collectAsState()
     // productId -> quantity text (in kg / L / pcs)
     val qty = remember { mutableStateMapOf<Long, String>() }
     val off = remember { mutableStateMapOf<Long, Boolean>() }

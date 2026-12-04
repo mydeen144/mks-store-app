@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -310,7 +311,7 @@ fun BuyListScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
     var source by remember { mutableStateOf<Long?>(null) }
     var lines by remember { mutableStateOf<List<Triple<Product, Long, Long>>>(emptyList()) } // product, sold, suggest
     val qty = remember { mutableStateMapOf<Long, String>() }
-    val products by rememberFlow(initial = emptyList<Product>()) { dao.observeProducts() }
+    val products by app.products.collectAsState()
     var tab by remember { mutableStateOf(0) }
     var pick by remember { mutableStateOf(false) }
 

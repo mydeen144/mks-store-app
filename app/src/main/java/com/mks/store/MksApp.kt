@@ -1,5 +1,9 @@
 package com.mks.store
 
+import kotlinx.coroutines.flow.stateIn
+
+import kotlinx.coroutines.flow.distinctUntilChanged
+
 import android.app.Application
 import com.mks.store.data.AppDatabase
 import com.mks.store.data.Repo
@@ -9,6 +13,16 @@ const val CRASH_FILE = "last_crash.txt"
 
 class MksApp : Application() {
     lateinit var db: AppDatabase
+
+    /**
+     * One live list of items for the whole app (cache): every screen reads this instead of
+     * running its own query. Stays warm for 30 s after the last screen stops using it.
+     */
+    val products: kotlinx.coroutines.flow.StateFlow<List<com.mks.store.data.Product>> by lazy {
+        db.dao().observeProducts()
+            .distinctUntilChanged()
+            .stateIn(appScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(30_000), emptyList())
+    }
         private set
     lateinit var repo: Repo
         private set

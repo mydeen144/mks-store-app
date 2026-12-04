@@ -26,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,7 +92,7 @@ fun reminderText(t: Tx, shop: String, name: String, balance: Long): String =
 fun ProductPickerDialog(app: MksApp, onPick: (Product) -> Unit, onDismiss: () -> Unit) {
     val mk = LocalMk.current
     val t = LocalTx.current
-    val products by rememberFlow(initial = emptyList<Product>()) { app.db.dao().observeProducts() }
+    val products by app.products.collectAsState()
     var q by remember { mutableStateOf("") }
     var addNew by remember { mutableStateOf(false) }
     val list = if (q.isBlank()) products else VoiceParser.search(q, products, 30)
