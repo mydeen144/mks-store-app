@@ -131,6 +131,46 @@ class Repo(private val db: AppDatabase) {
         dao.updateProduct(p.copy(aliases = merged, updatedAt = now()))
     }
 
+    // ---------------- Stock count, repacking ----------------
+
+    /** Stock-take: the counted quantity per item; differences are recorded with the reason. */
+    suspend fun countStock(counted: Map<Long, Long>, reason: String) = db.withTransaction {
+        val t = now()
+        for ((id, q) in counted) {
+            val p = dao.product(id) ?: continue
+            val diff = q - p.currentStock
+            if (diff == 0L) continue
+            dao.insertMove(StockMove(productId = id, qtyChange = diff, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t, note = reason))
+            dao.addStock(id, diff, t)
+        }
+    }
+
+    /**
+     * Loose stock packed into packets: [used] of [fromId] goes out, [made] of [toId] comes in.
+     * The packets' cost = loose cost (+ packing cost per packet), so profit stays right.
+     */
+    suspend fun repack(fromId: Long, used: Long, toId: Long, made: Long, packCostEach: Long) = db.withTransaction {
+        require(used > 0 && made > 0 && fromId != toId && packCostEach >= 0)
+        val from = dao.product(fromId) ?: error("missing")
+        val to = dao.product(toId) ?: error("missing")
+        val t = now()
+        val value = Pricing.amountFor(from.costPaise, used, from.unitType)
+        val packing = if (to.unitType == UnitType.PIECE) packCostEach * made else 0L
+        dao.insertMove(StockMove(productId = fromId, qtyChange = -used, type = MoveType.REPACK, valuePaise = value, refId = toId, createdAt = t, note = "→ " + to.nameTa.ifBlank { to.nameEn }))
+        dao.addStock(fromId, -used, t)
+        dao.insertMove(StockMove(productId = toId, qtyChange = made, type = MoveType.REPACK, valuePaise = value + packing, refId = fromId, createdAt = t, note = "← " + from.nameTa.ifBlank { from.nameEn }))
+        dao.addStock(toId, made, t)
+        dao.markFull(toId)
+        val rate = Pricing.roundDiv((value + packing) * Pricing.divisor(to.unitType), made)
+        if (rate > 0) {
+            // keep the packet's selling price as it was; only its cost follows the loose stock
+            val oldSell = Pricing.sellRate(to.costPaise, to.marginType, to.marginValue)
+            dao.setCost(toId, rate, t)
+            if (oldSell > 0 && oldSell >= rate) dao.setMargin(toId, MarginType.FIXED, oldSell - rate, t)
+            logPrice(toId, t)
+        }
+    }
+
     // ---------------- Misc item, held bills ----------------
 
     /** A hidden item used for "இதர" lines (things not in the list, bags, deposits). */

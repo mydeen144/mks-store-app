@@ -122,9 +122,20 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     val allProducts by app.products.collectAsStateWithLifecycle()
     val products = remember(allProducts, s.showFruit) { s.visible(allProducts) }
     val units by app.units.collectAsStateWithLifecycle()
+    /** bulk buyer picked: their price where the item has one */
+    fun bulkRate(p: Product): Long? = if (bill.party?.wholesale == true && p.wholesalePaise > 0) p.wholesalePaise else null
+    LaunchedEffect(bill.party?.id) {
+        if (bill.party?.wholesale == true) {
+            for (i in bill.lines.indices) {
+                val l = bill.lines[i]
+                val w = l.product.wholesalePaise
+                if (w > 0 && l.mode == EntryMode.QTY && !l.product.nameTa.contains(" · ")) makeLine(l.product, false, l.qty, null, s.gramStep, w)?.let { bill.lines[i] = it.copy(key = l.key) }
+            }
+        }
+    }
     /** a unit tapped again adds one more of it to the same line */
     fun addUnit(p: Product, u: com.mks.store.data.ProductUnit) {
-        val one = unitLine(p, u) ?: return
+        val one = unitLine(p, u, bulkRate(p)) ?: return
         val i = bill.lines.indexOfFirst { it.product.id == p.id && it.product.nameTa == one.product.nameTa }
         if (i >= 0) {
             val old = bill.lines[i]
@@ -218,7 +229,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         if (i >= 0) {
             val old = bill.lines[i]
             makeLine(p, false, old.qty + 1, null, s.gramStep, old.sellRate)?.let { bill.lines[i] = it.copy(key = old.key) }
-        } else makeLine(p, false, 1, null, s.gramStep)?.let { bill.lines.add(it) }
+        } else makeLine(p, false, 1, null, s.gramStep, bulkRate(p))?.let { bill.lines.add(it) }
     }
 
     fun scan() = com.mks.store.ui.Scan.barcode(ctx, t.ta) { code ->
@@ -382,7 +393,8 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         }
     }
     adding?.takeIf { sellRateOf(it) > 0L }?.let { p ->
-        AddItemDialog(p, s.gramStep, units = units[p.id].orEmpty().filter { !it.forBuy }, onUnit = { u -> addUnit(p, u); adding = null; query = "" }, onDismiss = { adding = null }) { line ->
+        AddItemDialog(p, s.gramStep, units = units[p.id].orEmpty().filter { !it.forBuy }, onUnit = { u -> addUnit(p, u); adding = null; query = "" },
+            bulkRate = bulkRate(p), onDismiss = { adding = null }) { line ->
             bill.lines.add(line)
             adding = null
             query = ""
@@ -766,6 +778,8 @@ private fun BudgetDialog(bill: BillingState, s: AppSettings, onDismiss: () -> Un
 fun AddItemDialog(
     p: Product, gramStep: Long, initial: CartLine? = null,
     units: List<com.mks.store.data.ProductUnit> = emptyList(), onUnit: ((com.mks.store.data.ProductUnit) -> Unit)? = null,
+    /** bulk buyer's price, used unless a special price is typed */
+    bulkRate: Long? = null,
     onDismiss: () -> Unit, onAdd: (CartLine) -> Unit
 ) {
     val mk = LocalMk.current
@@ -792,7 +806,7 @@ fun AddItemDialog(
     }
     var priceText by remember { mutableStateOf(initial?.takeIf { it.sellRate != normalRate }?.let { Fmt.moneyInput(it.sellRate) } ?: "") }
     var showPrice by remember { mutableStateOf(priceText.isNotEmpty()) }
-    val special = Parse.money(priceText)?.takeIf { it > 0 }
+    val special = Parse.money(priceText)?.takeIf { it > 0 } ?: bulkRate
     val rate = special ?: normalRate
 
     val line = if (amountMode) {

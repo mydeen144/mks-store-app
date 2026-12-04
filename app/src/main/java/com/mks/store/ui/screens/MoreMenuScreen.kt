@@ -61,6 +61,8 @@ fun MoreMenuScreen(nav: Nav) {
             Item(Icons.Filled.LocalOffer, t("இன்றைய விலை", "Today's prices")) { nav.go(Screen.TodayPrice()) }
             Item(Icons.Filled.ShoppingCart, t("சரக்கு வாங்கு", "Purchase")) { nav.go(Screen.Purchase) }
             Item(Icons.Filled.Checklist, t("வாங்க வேண்டிய list", "To-buy list")) { nav.go(Screen.ToBuy) }
+            Item(Icons.Filled.Inventory, t("பிரிச்சு பாக்கெட் போடு", "Pack loose stock")) { nav.go(Screen.Repack) }
+            Item(Icons.Filled.Checklist, t("Stock எண்ணும் நாள்", "Stock take")) { nav.go(Screen.StockTake) }
             Spacer(Modifier.height(6.dp))
             Label(t("கழிவு", "Money out"))
             Item(Icons.Filled.Payments, t("கடை செலவு", "Shop expenses")) { nav.go(Screen.Expenses) }

@@ -139,12 +139,22 @@ fun SetupScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var driveMsg by remember { mutableStateOf("") }
     var restoreToken by remember { mutableStateOf<String?>(null) }
     var wantRestore by remember { mutableStateOf(false) }
+    /** the owner chose to keep data on the phone only */
+    var localOnly by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
     val hasPwd = remember { app.secure.backupPassword() != null }
 
+    // Google's own account window opens; after sign-in, look for an old backup in Drive
     val connect = rememberDriveConnect { token, reason ->
+        checking = false
         if (token != null) {
-            if (wantRestore) restoreToken = token
-            else { driveOk = true; scope.launch { app.putSettingSafe("drive_on", "1") } }
+            driveOk = true
+            scope.launch {
+                app.putSettingSafe("drive_on", "1")
+                val old = runCatching { com.mks.store.security.Drive.listBackups(app, token) }.getOrDefault(emptyList())
+                if (old.isNotEmpty()) restoreToken = token
+                step = 1
+            }
         } else driveMsg = t("Drive இணைக்க முடியல: ", "Could not connect Drive: ") + (reason ?: "")
     }
     fun finish() {
@@ -160,11 +170,24 @@ fun SetupScreen(app: MksApp, s: AppSettings, nav: Nav) {
         Text("MKS Store", color = mk.text, fontSize = 30.sp, fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.CenterHorizontally))
         when (step) {
             0 -> {
-                Text(t("வணக்கம்! முதல்ல ஒரு கேள்வி:", "Welcome! First a question:"), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                PillButton(t("புதுசா ஆரம்பி", "Start fresh"), onClick = { step = 1 }, modifier = Modifier.fillMaxWidth(), height = 60.dp)
-                PillButton(t("பழைய data Drive-ல இருக்கு, எடு", "My old data is in Drive, restore it"), onClick = { wantRestore = true; connect() },
-                    color = mk.primaryBg, textColor = mk.primary, modifier = Modifier.fillMaxWidth(), height = 56.dp, fontSize = 15)
-                PillButton(t("பிறகு பார்க்கலாம்", "Skip for now"), onClick = { finish() }, color = mk.card2, textColor = mk.text, modifier = Modifier.fillMaxWidth(), height = 48.dp, fontSize = 15)
+                Text(t("வணக்கம்! கடை கணக்கு எங்கே சேமிக்கணும்?", "Welcome! Where should the shop's records be kept?"), color = mk.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), padding = 18.dp, onClick = { wantRestore = false; driveMsg = ""; checking = true; connect() }) {
+                    Text("☁️ " + t("Google Drive-லயும்", "Google Drive too"), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Label(t("உங்க Gmail-ல login பண்ணுங்க. தினமும் உங்க Drive-ல தானா சேமிக்கும். Phone தொலைஞ்சாலும் கணக்கு போகாது. பழைய backup இருந்தா எடுக்கலாம்.",
+                        "Sign in with your Gmail. Saves to your Drive every day; nothing is lost even if the phone is. Old backups can be restored."))
+                    Spacer(Modifier.height(4.dp))
+                    Text(t("பரிந்துரை ✓", "Recommended ✓"), color = mk.successText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), padding = 18.dp, onClick = { localOnly = true; step = 1 }) {
+                    Text("📱 " + t("Phone-ல மட்டும்", "Phone only"), color = mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Label(t("Internet, Gmail வேண்டாம். Phone-ல ஒரு folder-ல மட்டும் சேமிக்கும். Phone போனா கணக்கும் போயிடும். பிறகு Settings-ல Drive இணைக்கலாம்.",
+                        "No internet or Gmail needed. Saved to a folder on this phone only; if the phone is lost, so are the records. Drive can be added later in Settings."))
+                }
+                if (checking) Label(t("Google கணக்கு window திறக்குது…", "Opening the Google account window…"))
+                if (driveMsg.isNotEmpty()) {
+                    Text(driveMsg, color = mk.dangerText, fontSize = 14.sp)
+                    Label(t("இப்போதைக்கு \"Phone-ல மட்டும்\" தேர்ந்தெடுத்து, பிறகு Settings-ல Drive இணைக்கலாம்.", "You can pick \"Phone only\" now and connect Drive later in Settings."))
+                }
                 Label(t("Phone folder-ல இருக்கிற backup file-ல இருந்து எடுக்க: Settings → Backup-ல இருந்து எடு.", "To restore from a backup file on the phone: Settings → Restore from backup."))
             }
             1 -> {
@@ -179,7 +202,7 @@ fun SetupScreen(app: MksApp, s: AppSettings, nav: Nav) {
                         MkField(pwd2, { pwd2 = it }, t("மறுபடி", "Again"), keyboard = KeyboardType.Password)
                     }
                 }
-                MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), padding = 18.dp) {
+                if (!localOnly) MkCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), padding = 18.dp) {
                     Text(t("2. Google Drive", "2. Google Drive"), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Label(t("ஒவ்வொரு நாளும் Drive-ல \"MKS Store\" folder-ல தானா சேமிக்கும். App இந்த folder-ஐ மட்டும் தான் பார்க்கும்.", "Every day it saves to an \"MKS Store\" folder in your Drive. The app only sees that folder."))
                     Spacer(Modifier.height(8.dp))

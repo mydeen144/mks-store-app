@@ -76,6 +76,8 @@ sealed interface Screen {
     data object Expiry : Screen
     data object Business : Screen
     data object CashMoves : Screen
+    data object StockTake : Screen
+    data object Repack : Screen
     data object PriceRules : Screen
     data object Bills : Screen
     data object Purchases : Screen
@@ -384,6 +386,8 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
             Screen.Expiry -> com.mks.store.ui.screens.ExpiryScreen(app, nav)
             Screen.Business -> com.mks.store.ui.screens.BusinessScreen(app, s, nav)
             Screen.CashMoves -> com.mks.store.ui.screens.CashMovesScreen(app, nav)
+            Screen.StockTake -> com.mks.store.ui.screens.StockTakeScreen(app, s, nav)
+            Screen.Repack -> com.mks.store.ui.screens.RepackScreen(app, s, nav)
             Screen.PriceRules -> com.mks.store.ui.screens.PriceRulesScreen(app, nav)
             Screen.Bills -> BillsScreen(app, s, nav, billing)
             Screen.Purchases -> PurchasesScreen(app, nav)

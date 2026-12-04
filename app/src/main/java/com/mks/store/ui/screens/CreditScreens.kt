@@ -233,13 +233,14 @@ fun CreditScreen(app: MksApp, s: AppSettings, nav: Nav) {
 }
 
 @Composable
-fun PartyEditDialog(party: Party?, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null, onTerms: ((Long, Int) -> Unit)? = null, onSave: (String, String) -> Unit) {
+fun PartyEditDialog(party: Party?, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null, onTerms: ((Long, Int, Boolean) -> Unit)? = null, onSave: (String, String) -> Unit) {
     val mk = LocalMk.current
     val t = LocalTx.current
     var name by remember { mutableStateOf(party?.name ?: "") }
     var phone by remember { mutableStateOf(party?.phone ?: "") }
     var limit by remember { mutableStateOf(party?.limitPaise?.takeIf { it > 0 }?.let { Fmt.moneyInput(it) } ?: "") }
     var days by remember { mutableStateOf(party?.dueDays?.takeIf { it > 0 }?.toString() ?: "") }
+    var bulk by remember { mutableStateOf(party?.wholesale == true) }
     val pickContact = com.mks.store.ui.rememberContactPicker { n, ph -> if (name.isBlank() || party == null) name = n; phone = ph }
     MkDialog(onDismiss) {
         DialogTitle(if (party == null) t("புதுசா சேர்", "Add person") else t("மாற்று", "Edit"))
@@ -255,10 +256,14 @@ fun PartyEditDialog(party: Party?, onDismiss: () -> Unit, onDelete: (() -> Unit)
                 MkField(days, { days = it.filter { c -> c.isDigit() }.take(3) }, t("கட்ட நாள்", "Pay within"), keyboard = KeyboardType.Number, suffix = t("நாள்", "days"), modifier = Modifier.weight(1f))
             }
             Label(t("பேசி ஒத்துக்கிட்டது. காலி = இல்ல. தாமதத்துக்கு வட்டி எப்பவும் கிடையாது.", "As agreed together. Empty = none. Never any interest for late payment."))
+            if (party?.type != com.mks.store.data.PartyType.SUPPLIER) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(t("மொத்த வியாபாரி (மொத்த விலை)", "Bulk buyer (wholesale price)"), color = mk.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                androidx.compose.material3.Switch(checked = bulk, onCheckedChange = { bulk = it })
+            }
         }
         Spacer(Modifier.height(14.dp))
         PillButton(t("சேமி", "Save"), onClick = {
-            onTerms?.invoke(Parse.money(limit) ?: 0L, days.toIntOrNull() ?: 0)
+            onTerms?.invoke(Parse.money(limit) ?: 0L, days.toIntOrNull() ?: 0, bulk)
             onSave(name.trim(), phone.trim())
         }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth())
         if (onDelete != null) {
@@ -433,12 +438,12 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
         )
     }
     if (editDialog) {
-        var terms by remember { mutableStateOf(p.limitPaise to p.dueDays) }
+        var terms by remember { mutableStateOf(Triple(p.limitPaise, p.dueDays, p.wholesale)) }
         PartyEditDialog(p, onDismiss = { editDialog = false }, onDelete = {
             if (balance != 0L) Toast.makeText(ctx, t("பாக்கி இருக்கு. முதல்ல கணக்கை முடிங்க", "There is a balance. Settle it first"), Toast.LENGTH_LONG).show()
             else { editDialog = false; confirmDelete = true }
-        }, onTerms = { l, d -> terms = l to d }) { name, phone ->
-            scope.launch { app.repo.updateParty(p.copy(name = name, phone = phone, limitPaise = terms.first, dueDays = terms.second)); editDialog = false }
+        }, onTerms = { l, d, w -> terms = Triple(l, d, w) }) { name, phone ->
+            scope.launch { app.repo.updateParty(p.copy(name = name, phone = phone, limitPaise = terms.first, dueDays = terms.second, wholesale = terms.third)); editDialog = false }
         }
     }
     if (confirmDelete) {

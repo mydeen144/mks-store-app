@@ -249,6 +249,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     var lossText by remember { mutableStateOf("") }
     var comp by remember { mutableStateOf("") }
     var expiry by remember { mutableStateOf(0L) }
+    var wholesale by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
     var showHistory by remember { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -333,6 +334,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 lossText = if (p.lossBp >= 0) java.math.BigDecimal.valueOf(p.lossBp.toLong()).movePointLeft(2).stripTrailingZeros().toPlainString() else ""
                 comp = if (p.compPaise > 0) Fmt.moneyInput(p.compPaise) else ""
                 expiry = p.expiryDay
+                wholesale = if (p.wholesalePaise > 0) Fmt.moneyInput(p.wholesalePaise) else ""
             }
             loaded = true
         }
@@ -395,7 +397,8 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             code = code, emoji = emoji, barcode = barcode.filter { it.isLetterOrDigit() },
             mrpPaise = mrpP, lossBp = ownLoss?.coerceIn(0, com.mks.store.domain.PriceEngine.MAX_LOSS_BP) ?: -1,
             compPaise = Parse.money(comp)?.takeIf { it > 0 } ?: 0L,
-            expiryDay = expiry
+            expiryDay = expiry,
+            wholesalePaise = Parse.money(wholesale)?.takeIf { it > 0 } ?: 0L
         )
         scope.launch {
             try {
@@ -531,6 +534,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                     }
                     if (expiry > 0) ChipBtn("✕") { expiry = 0L }
                 }
+                MkField(wholesale, { wholesale = it }, t("மொத்த விலை (ஹோட்டல், கடைக்காரங்களுக்கு)", "Wholesale price (hotels, shops)"), keyboard = KeyboardType.Decimal, suffix = "₹/$unitLabel")
                 MkField(lossText, { lossText = it }, t("இழப்பு % (காலி = தானா)", "Loss % (empty = automatic)"), keyboard = KeyboardType.Decimal, suffix = "%")
                 Label(t("கெட்டது, உடைஞ்சது, பிரிக்கும்போது குறைஞ்சது. உதா: தேங்காய் 10-ல 1 கெட்டா 10%.", "Spoiled, broken or lost while splitting. E.g. 1 bad coconut in 10 = 10%."))
                 MkField(nameEn, { nameEn = it }, t("English பெயர்", "English name"))
@@ -1241,6 +1245,7 @@ private fun ItemHistory(app: MksApp, id: Long, unit: String) {
                 MoveType.ADJUST -> t("கையால மாத்தினது", "Changed by hand")
                 MoveType.CANCEL -> t("பில் cancel", "Bill cancelled")
                 MoveType.RETURN -> t("Customer திருப்பி", "Customer return")
+                MoveType.REPACK -> t("பாக்கெட் போட்டது", "Repacked")
                 else -> m.type
             }
             Text(
