@@ -78,8 +78,21 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val connectDrive = rememberDriveConnect { token, reason ->
         if (token == null) Toast.makeText(ctx, t("Drive இணைக்க முடியல: ", "Could not connect Drive: ") + (reason ?: ""), Toast.LENGTH_LONG).show()
         else if (driveForRestore) restoreToken = token
-        else { scope.launch { app.putSetting("drive_on", "1") }; Toast.makeText(ctx, t("Drive இணைஞ்சது ✓", "Drive connected ✓"), Toast.LENGTH_SHORT).show() }
+        else scope.launch {
+            app.putSetting("drive_on", "1")
+            val mail = com.mks.store.security.Drive.email(token)
+            app.putSetting("drive_email", mail.orEmpty())
+            Toast.makeText(ctx, t("Drive இணைஞ்சது ✓ ", "Drive connected ✓ ") + (mail ?: ""), Toast.LENGTH_SHORT).show()
+            // save once now, so the "MKS Store" folder shows up in Drive straight away
+            if (!com.mks.store.TestMode.on(app)) {
+                val err = com.mks.store.security.DailyExport.run(app, com.mks.store.domain.Days.today().first, t.ta, force = true)
+                Toast.makeText(ctx, if (err == null) t("Drive-ல \"MKS Store\" folder-ல சேமிச்சாச்சு ✓", "Saved to the \"MKS Store\" folder in Drive ✓")
+                    else t("சேமிப்பு பிரச்சனை: ", "Save problem: ") + err, Toast.LENGTH_LONG).show()
+            }
+        }
     }
+    var unlinkAsk by remember { mutableStateOf(false) }
+    var switchAfterUnlink by remember { mutableStateOf(false) }
     var ownerPhone by remember { mutableStateOf(s.raw["owner_phone"].orEmpty()) }
     var ownerEmail by remember { mutableStateOf(s.raw["owner_email"].orEmpty()) }
     var printerDialog by remember { mutableStateOf(false) }
@@ -325,17 +338,34 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 Label(t("ஒவ்வொரு Day Out-க்கும் (மறந்தா இரவு 11:30-க்கு) Drive \"MKS Store\" folder-லயும் phone Documents/MKS Store folder-லயும் backup, PDF, Excel சேமிக்கும்.",
                     "After every Day Out (or 11:30 PM if missed) the backup, PDF and Excel are saved to the Drive \"MKS Store\" folder and the phone's Documents/MKS Store folder."))
                 Spacer(Modifier.height(6.dp))
+                val driveLinked = s.raw["drive_on"] == "1"
+                val driveMail = s.raw["drive_email"].orEmpty()
                 Text(
-                    if (s.raw["drive_on"] == "1") "✓ " + t("Drive இணைஞ்சிருக்கு", "Drive connected") else t("Drive இணைக்கல", "Drive not connected"),
-                    color = if (s.raw["drive_on"] == "1") mk.successText else mk.dangerText, fontSize = 15.sp
+                    if (driveLinked) "✓ " + t("Drive இணைஞ்சிருக்கு", "Drive connected") + (if (driveMail.isNotBlank()) ": $driveMail" else "") else t("Drive இணைக்கல", "Drive not connected"),
+                    color = if (driveLinked) mk.successText else mk.dangerText, fontSize = 15.sp
                 )
+                if (com.mks.store.TestMode.on(app)) {
+                    Spacer(Modifier.height(6.dp))
+                    com.mks.store.ui.WarnBox(t("Test mode-ல Drive-க்கும் phone folder-க்கும் எதுவும் சேமிக்காது. உண்மையான கணக்குக்கு Test mode-ஐ off பண்ணுங்க.",
+                        "In test mode nothing is saved to Drive or the phone folder. Turn test mode off for real records."))
+                }
                 if (exportAt != null) Label(t("கடைசி சேமிப்பு: ", "Last save: ") + Fmt.dateTime(exportAt) + if (exportErr.isNotBlank()) " · ⚠ $exportErr" else " ✓")
                 Spacer(Modifier.height(8.dp))
-                PillButton(if (s.raw["drive_on"] == "1") t("Drive மறுபடி இணை", "Reconnect Drive") else t("Google-ல sign in பண்ணி Drive இணை", "Sign in with Google for Drive"),
+                if (!driveLinked) PillButton(t("Google-ல sign in பண்ணி Drive இணை", "Sign in with Google for Drive"),
                     onClick = { driveForRestore = false; connectDrive() }, height = 48.dp, fontSize = 15, modifier = Modifier.fillMaxWidth())
+                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(t("Account மாத்து", "Change account"), enabled = !busy, onClick = { switchAfterUnlink = true; unlinkAsk = true },
+                        height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                    PillButton(t("Drive பிரி (Unlink)", "Unlink Drive"), enabled = !busy, onClick = { switchAfterUnlink = false; unlinkAsk = true },
+                        color = mk.dangerBg, textColor = mk.dangerText, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton(t("இப்போ சேமி", "Save now"), enabled = !busy, onClick = {
+                        if (com.mks.store.TestMode.on(app)) {
+                            toast(t("Test mode-ல சேமிக்காது. Test mode-ஐ off பண்ணுங்க.", "Not saved in test mode. Turn test mode off."))
+                            return@PillButton
+                        }
                         busy = true
                         scope.launch {
                             val err = com.mks.store.security.DailyExport.run(app, com.mks.store.domain.Days.today().first, t.ta, force = true)
@@ -453,6 +483,25 @@ fun SettingsScreen(app: MksApp, s: AppSettings, nav: Nav) {
 
     if (giveDialog) com.mks.store.ui.HandoverSendDialog(app) { giveDialog = false }
     restoreToken?.let { tok -> DriveRestoreDialog(app, tok) { restoreToken = null } }
+    if (unlinkAsk) MkDialog({ unlinkAsk = false }) {
+        DialogTitle(if (switchAfterUnlink) t("வேற Gmail-க்கு மாத்தவா?", "Switch to another Gmail?") else t("Drive-ஐ பிரிக்கவா?", "Unlink Drive?"))
+        Text(t("Drive-ல ஏற்கனவே சேமிச்ச files அப்படியே இருக்கும். இனி இந்த Gmail-க்கு சேமிக்காது. Phone folder-ல சேமிப்பு தொடரும்.",
+            "Files already in Drive stay there. Nothing more is saved to this Gmail. Saving to the phone folder goes on."), color = mk.text, fontSize = 15.sp)
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(t("வேண்டாம்", "Cancel"), onClick = { unlinkAsk = false }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+            PillButton(if (switchAfterUnlink) t("மாத்து", "Switch") else t("பிரி", "Unlink"), onClick = {
+                unlinkAsk = false; busy = true
+                scope.launch {
+                    com.mks.store.security.Drive.unlink(app)
+                    app.putSetting("drive_on", ""); app.putSetting("drive_email", ""); app.putSetting("drive_pending", "")
+                    busy = false
+                    if (switchAfterUnlink) { driveForRestore = false; connectDrive() }
+                    else toast(t("Drive பிரிச்சாச்சு", "Drive unlinked"))
+                }
+            }, color = mk.dangerBg, textColor = mk.dangerText, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+        }
+    }
     if (printerDialog) {
         val devices = remember { com.mks.store.ui.ThermalPrinter.paired(ctx) }
         MkDialog({ printerDialog = false }) {

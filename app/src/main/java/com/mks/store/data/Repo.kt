@@ -48,7 +48,7 @@ data class PurchaseLine(
     val key: Long = keyGen.getAndIncrement()
 )
 
-class Repo(private val db: AppDatabase) {
+class Repo(private val db: AppDatabase, private val appCtx: android.content.Context) {
     val dao: MksDao = db.dao()
 
     private fun now() = System.currentTimeMillis()
@@ -791,5 +791,8 @@ class Repo(private val db: AppDatabase) {
 
     // ---------------- Settings ----------------
 
-    suspend fun put(k: String, v: String) = dao.putSetting(Setting(k, v))
+    suspend fun put(k: String, v: String) {
+        if (k in com.mks.store.SharedSettings.KEYS) com.mks.store.SharedSettings.put(appCtx, k, v)
+        dao.putSetting(Setting(k, v))
+    }
 }

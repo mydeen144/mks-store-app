@@ -56,6 +56,33 @@ object Drive {
             .addOnFailureListener { e -> cont.resume(Auth.Failed(e.message ?: e.javaClass.simpleName)) }
     }
 
+    /** Which Gmail the Drive link is on (asked from Drive itself). */
+    suspend fun email(token: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val (code, body) = http("GET", "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)", token)
+            if (code in 200..299) JSONObject(String(body)).optJSONObject("user")?.optString("emailAddress")?.takeIf { it.isNotBlank() } else null
+        }.getOrNull()
+    }
+
+    /**
+     * Unlink: Google forgets the yes-answer (so the next link asks for an account again)
+     * and the phone drops its saved token. Files already in Drive stay there.
+     */
+    suspend fun unlink(ctx: Context) = withContext(Dispatchers.IO) {
+        val a = runCatching { authorize(ctx) }.getOrNull()
+        if (a is Auth.Token) {
+            runCatching {
+                val c = URL("https://oauth2.googleapis.com/revoke").openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.doOutput = true
+                c.connectTimeout = 15_000; c.readTimeout = 15_000
+                c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                c.outputStream.use { it.write(("token=" + q(a.value)).toByteArray()) }
+                c.responseCode; c.disconnect()
+            }
+            runCatching { com.google.android.gms.auth.GoogleAuthUtil.clearToken(ctx, a.value) }
+        }
+    }
+
     /** After the person said yes in Google's window. */
     fun tokenFromResult(activity: Activity, data: android.content.Intent?): String? = try {
         Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data).accessToken
@@ -143,6 +170,11 @@ object Drive {
  * the phone's Documents/MKS Store folder (stays even if the app is removed) and the Drive folder.
  * Saved: the locked full backup, the day's PDF report and an Excel (CSV) sheet.
  */
+fun driveOn(ctx: Context) = com.mks.store.SharedSettings.get(ctx, "drive_on") == "1" ||
+    (com.mks.store.SharedSettings.get(ctx, "drive_on") == null && runCatching {
+        kotlinx.coroutines.runBlocking { (ctx.applicationContext as MksApp).db.dao().setting("drive_on") } == "1"
+    }.getOrDefault(false))
+
 object DailyExport {
     /** WiFi (or any unmetered network) or charging: the radio cost of an upload is small then. */
     fun goodTimeToUpload(ctx: Context): Boolean {
@@ -168,7 +200,7 @@ object DailyExport {
         var problem: String? = null
         try {
             val settings = dao.observeSettings().first().associate { it.k to it.v }
-            val s = com.mks.store.ui.AppSettings.from(settings)
+            val s = com.mks.store.ui.AppSettings.from(com.mks.store.SharedSettings.merge(app, settings))
             val report = com.mks.store.ui.collectDayReport(app, day)
             val pdf = com.mks.store.ui.DayReportPdf.write(app, com.mks.store.ui.shopInfo(s), report, counted, ta)
             files.add(Triple("MKS_report_$date.pdf", "application/pdf", pdf.readBytes()))
@@ -185,10 +217,10 @@ object DailyExport {
         // 1. phone folder
         try { for ((n, m, b) in files) savePhone(app, n, m, b) } catch (e: Exception) { problem = "phone: " + e.javaClass.simpleName }
         // 2. Drive
-        if (dao.setting("drive_on") == "1" && !force && !goodTimeToUpload(app)) {
+        if (driveOn(app) && !force && !goodTimeToUpload(app)) {
             // on mobile data and not charging: keep it for WiFi / charging (phone copy is already saved)
             dao.putSetting(Setting("drive_pending", day.toString()))
-        } else if (dao.setting("drive_on") == "1") {
+        } else if (driveOn(app)) {
             when (val a = Drive.authorize(app)) {
                 is Drive.Auth.Token -> try { Drive.uploadAll(app, a.value, files); dao.putSetting(Setting("drive_pending", "")) } catch (e: Exception) { problem = "drive: " + (e.message ?: e.javaClass.simpleName) }
                 is Drive.Auth.NeedsUser -> problem = "drive: sign in again"

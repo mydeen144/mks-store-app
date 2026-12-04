@@ -55,7 +55,7 @@ class MksApp : Application() {
             previous?.uncaughtException(thread, e)
         }
         db = AppDatabase.build(this)
-        repo = Repo(db)
+        repo = Repo(db, this)
         // Day In / Day Out / leave changed: move the next reminder alarm to match
         db.invalidationTracker.addObserver(object : androidx.room.InvalidationTracker.Observer("day_close") {
             override fun onInvalidated(tables: Set<String>) { com.mks.store.work.Reminders.schedule(this@MksApp) }

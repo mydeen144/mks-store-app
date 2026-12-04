@@ -151,6 +151,7 @@ fun SetupScreen(app: MksApp, s: AppSettings, nav: Nav) {
             driveOk = true
             scope.launch {
                 app.putSettingSafe("drive_on", "1")
+                app.putSettingSafe("drive_email", com.mks.store.security.Drive.email(token).orEmpty())
                 val old = runCatching { com.mks.store.security.Drive.listBackups(app, token) }.getOrDefault(emptyList())
                 if (old.isNotEmpty()) restoreToken = token
                 step = 1

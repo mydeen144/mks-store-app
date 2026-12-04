@@ -192,7 +192,7 @@ fun AppRoot(app: MksApp, locked: Boolean, onUnlock: () -> Unit, openTarget: Stri
         val list = settingsList
         Box(Modifier.fillMaxSize().background(mk.bg)) {
             if (list != null) {
-                val settings = remember(list) { AppSettings.from(list.associate { it.k to it.v }) }
+                val settings = remember(list) { AppSettings.from(com.mks.store.SharedSettings.merge(app, list.associate { it.k to it.v })) }
                 VoiceLang.code = if (settings.raw["voice_lang"] == "en") "en-IN" else "ta-IN"
                 CompositionLocalProvider(LocalTx provides Tx(settings.ta)) {
                     // The opening animation: first open of the day only
