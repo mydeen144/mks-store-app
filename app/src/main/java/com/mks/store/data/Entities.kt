@@ -37,8 +37,6 @@ object BillStatus {
     const val CANCELLED = "CANCELLED"
     /** goods brought back by a customer: amounts are negative */
     const val RETURN = "RETURN"
-    /** loose stock packed into packets: out of one item, into another */
-    const val REPACK = "REPACK"
 }
 
 object EntryMode {
@@ -55,6 +53,8 @@ object MoveType {
     /** spoiled / damaged / expired: off stock and off profit */
     const val WASTE = "WASTE"
     const val RETURN = "RETURN"
+    /** loose stock packed into packets: out of one item, into another */
+    const val REPACK = "REPACK"
 }
 
 /**
