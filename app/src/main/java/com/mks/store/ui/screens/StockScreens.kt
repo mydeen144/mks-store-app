@@ -85,6 +85,7 @@ import com.mks.store.ui.Nav
 import com.mks.store.ui.PillButton
 import com.mks.store.ui.Screen
 import com.mks.store.ui.Segmented
+import com.mks.store.data.MoveType
 import com.mks.store.ui.Tab
 import com.mks.store.ui.rememberFlow
 import kotlinx.coroutines.launch
@@ -207,6 +208,7 @@ private fun StockRow(p: Product, ta: Boolean, modifier: Modifier, pct: Int = com
 
 // ---------------------------------------------------------------- Add / edit product
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     val mk = LocalMk.current
