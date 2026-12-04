@@ -171,6 +171,14 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
         }
 
         // Only when something needs attention
+        val expiring by rememberFlow(initial = emptyList<Product>()) { dao.observeExpiring() }
+        val expiredN = expiring.count { com.mks.store.ui.Expiry.expired(it) }
+        val soonN = expiring.count { com.mks.store.ui.Expiry.soon(it) }
+        if (expiredN > 0) {
+            Alert(Icons.Filled.Warning, mk.danger, mk.dangerBg, t("$expiredN பொருள் காலாவதி ஆச்சு. விக்காதீங்க.", "$expiredN items expired. Don't sell.")) { nav.go(Screen.Expiry) }
+        } else if (soonN > 0) {
+            Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("$soonN பொருள் 7 நாளுக்குள் காலாவதி", "$soonN items expire within 7 days")) { nav.go(Screen.Expiry) }
+        }
         if (low.isNotEmpty()) {
             Alert(Icons.Filled.Warning, mk.warning, mk.warningBg, t("${low.size} பொருள் ${s.lowPct}%-க்கு கீழ", "${low.size} items below ${s.lowPct}%")) { nav.go(Screen.Stock(lowOnly = true)) }
         }

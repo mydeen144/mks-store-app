@@ -240,6 +240,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     var mrp by remember { mutableStateOf("") }
     var lossText by remember { mutableStateOf("") }
     var comp by remember { mutableStateOf("") }
+    var expiry by remember { mutableStateOf(0L) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val rules by androidx.compose.runtime.produceState(initialValue = com.mks.store.domain.PriceEngine.defaults.associateBy { it.category }) { value = app.repo.priceRules() }
     val learned by androidx.compose.runtime.produceState(initialValue = emptyMap<Long, Int>(), id) {
@@ -321,6 +322,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 mrp = if (p.mrpPaise > 0) Fmt.moneyInput(p.mrpPaise) else ""
                 lossText = if (p.lossBp >= 0) java.math.BigDecimal.valueOf(p.lossBp.toLong()).movePointLeft(2).stripTrailingZeros().toPlainString() else ""
                 comp = if (p.compPaise > 0) Fmt.moneyInput(p.compPaise) else ""
+                expiry = p.expiryDay
             }
             loaded = true
         }
@@ -382,7 +384,8 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             category = category,
             code = code, emoji = emoji, barcode = barcode.filter { it.isLetterOrDigit() },
             mrpPaise = mrpP, lossBp = ownLoss?.coerceIn(0, com.mks.store.domain.PriceEngine.MAX_LOSS_BP) ?: -1,
-            compPaise = Parse.money(comp)?.takeIf { it > 0 } ?: 0L
+            compPaise = Parse.money(comp)?.takeIf { it > 0 } ?: 0L,
+            expiryDay = expiry
         )
         scope.launch {
             try {
@@ -508,6 +511,12 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MkField(mrp, { mrp = it }, "MRP", keyboard = KeyboardType.Decimal, suffix = "₹/$unitLabel", modifier = Modifier.weight(1f))
                     MkField(comp, { comp = it }, t("பக்கத்து கடை விலை", "Nearby shop price"), keyboard = KeyboardType.Decimal, suffix = "₹", modifier = Modifier.weight(1f))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChipBtn(if (expiry > 0) "📅 " + t("காலாவதி ", "Expires ") + com.mks.store.ui.Expiry.fmt(expiry) else t("📅 காலாவதி தேதி", "📅 Expiry date"), selected = expiry > 0) {
+                        com.mks.store.ui.Expiry.pick(ctx, expiry) { expiry = it }
+                    }
+                    if (expiry > 0) ChipBtn("✕") { expiry = 0L }
                 }
                 MkField(lossText, { lossText = it }, t("இழப்பு % (காலி = தானா)", "Loss % (empty = automatic)"), keyboard = KeyboardType.Decimal, suffix = "%")
                 Label(t("கெட்டது, உடைஞ்சது, பிரிக்கும்போது குறைஞ்சது. உதா: தேங்காய் 10-ல 1 கெட்டா 10%.", "Spoiled, broken or lost while splitting. E.g. 1 bad coconut in 10 = 10%."))
@@ -895,6 +904,8 @@ private fun PurchaseLineDialog(p: Product, gramStep: Long, initialQty: Long, ini
         mutableStateOf(if (initialQty > 0) java.math.BigDecimal.valueOf(initialQty).divide(java.math.BigDecimal.valueOf(factor)).stripTrailingZeros().toPlainString() else "")
     }
     var amount by remember { mutableStateOf(Fmt.moneyInput(initialAmount)) }
+    var expiry by remember { mutableStateOf(0L) }
+    val dctx = androidx.compose.ui.platform.LocalContext.current
     val q = Parse.decimal(qty, factor)
     val a = Parse.money(amount)
     val rate = if (q != null && q > 0 && a != null) Pricing.roundDiv(a * factor, q) else null
@@ -911,8 +922,16 @@ private fun PurchaseLineDialog(p: Product, gramStep: Long, initialQty: Long, ini
             val pv = amountPreview(sell, p.unitType, gramStep)
             if (pv.isNotEmpty()) Text(pv, color = mk.text, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
         }
+        Spacer(Modifier.height(10.dp))
+        // packet items: the date printed on the pack
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChipBtn(if (expiry > 0) "📅 " + com.mks.store.ui.Expiry.fmt(expiry) else t("📅 காலாவதி தேதி (இருந்தா)", "📅 Expiry date (if any)"), selected = expiry > 0) {
+                com.mks.store.ui.Expiry.pick(dctx, expiry) { expiry = it }
+            }
+            if (expiry > 0) ChipBtn("✕") { expiry = 0L }
+        }
         Spacer(Modifier.height(12.dp))
-        PillButton(t("சேர்", "Add"), onClick = { if (q != null && q > 0 && a != null) onAdd(PurchaseLine(p, q, a)) }, enabled = q != null && q > 0 && a != null, modifier = Modifier.fillMaxWidth())
+        PillButton(t("சேர்", "Add"), onClick = { if (q != null && q > 0 && a != null) onAdd(PurchaseLine(p, q, a, expiryDay = expiry)) }, enabled = q != null && q > 0 && a != null, modifier = Modifier.fillMaxWidth())
     }
 }
 

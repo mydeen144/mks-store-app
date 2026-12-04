@@ -301,6 +301,25 @@ object Dim {
     val touch = 48.dp
 }
 
+/** Expiry helpers: dates are stored as the start of the day. */
+object Expiry {
+    fun today(): Long = com.mks.store.domain.Days.today().first
+    /** days left (negative = already expired); null = no date */
+    fun daysLeft(day: Long): Long? = if (day <= 0) null else Math.floorDiv(day - today(), 86_400_000L)
+    fun expired(p: com.mks.store.data.Product): Boolean = (daysLeft(p.expiryDay) ?: 1) < 0
+    fun soon(p: com.mks.store.data.Product, within: Long = 7): Boolean = daysLeft(p.expiryDay)?.let { it in 0..within } == true
+    fun fmt(day: Long): String = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.ENGLISH).format(java.util.Date(day))
+
+    /** Android date picker; gives the start of the chosen day. */
+    fun pick(ctx: android.content.Context, initial: Long, onPick: (Long) -> Unit) {
+        val c = java.util.Calendar.getInstance().apply { if (initial > 0) timeInMillis = initial }
+        android.app.DatePickerDialog(ctx, { _, y, m, d ->
+            val r = java.util.Calendar.getInstance().apply { clear(); set(y, m, d) }
+            onPick(r.timeInMillis)
+        }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
+    }
+}
+
 /** A warning that must be seen: red box, not small grey text. */
 @Composable
 fun WarnBox(text: String, modifier: Modifier = Modifier) {

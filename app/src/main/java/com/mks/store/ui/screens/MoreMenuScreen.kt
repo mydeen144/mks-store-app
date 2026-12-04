@@ -64,7 +64,8 @@ fun MoreMenuScreen(nav: Nav) {
             Spacer(Modifier.height(6.dp))
             Label(t("கழிவு", "Money out"))
             Item(Icons.Filled.Payments, t("கடை செலவு", "Shop expenses")) { nav.go(Screen.Expenses) }
-            Item(Icons.Filled.DeleteSweep, t("வீணானது", "Spoiled stock")) { nav.go(Screen.Waste) }
+            Item(Icons.Filled.DeleteSweep, t("வீணானது / கெட்டது மாத்தி கொடுத்தது", "Spoiled / replaced for a customer")) { nav.go(Screen.Waste) }
+            Item(Icons.Filled.CalendarMonth, t("காலாவதி list", "Expiry list")) { nav.go(Screen.Expiry) }
             Item(Icons.Filled.Kitchen, t("வீட்டுக்கு எடுத்தது", "Taken home")) { nav.go(Screen.HomeUse) }
             Spacer(Modifier.height(6.dp))
             Label(t("பார்க்க", "Look up"))

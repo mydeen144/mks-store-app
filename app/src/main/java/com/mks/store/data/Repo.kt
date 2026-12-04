@@ -26,6 +26,8 @@ data class PurchaseLine(
     val amount: Long,
     /** selling price per kg / L / piece, if the owner said it */
     val sellPerUnit: Long? = null,
+    /** expiry date (day start) of this lot; 0 = none */
+    val expiryDay: Long = 0,
     val key: Long = keyGen.getAndIncrement()
 )
 
@@ -340,6 +342,19 @@ class Repo(private val db: AppDatabase) {
             }
             dao.insertPurchaseItems(items)
             for ((idx, i) in items.withIndex()) {
+                // expiry: the earliest date among what is on the shelf
+                val before = dao.product(i.productId)
+                if (before != null) {
+                    val newDay = lines[idx].expiryDay
+                    val keepOld = before.currentStock > 0 && before.expiryDay > 0
+                    val day = when {
+                        newDay > 0 && keepOld -> minOf(before.expiryDay, newDay)
+                        newDay > 0 -> newDay
+                        keepOld -> before.expiryDay
+                        else -> 0L
+                    }
+                    if (day != before.expiryDay) dao.setExpiry(i.productId, day)
+                }
                 dao.insertMove(StockMove(productId = i.productId, qtyChange = i.qty, type = MoveType.PURCHASE, valuePaise = i.amountPaise, refId = pid, createdAt = t))
                 dao.addStock(i.productId, i.qty, t)
                 dao.markFull(i.productId)

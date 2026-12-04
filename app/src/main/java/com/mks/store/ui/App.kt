@@ -73,6 +73,7 @@ sealed interface Screen {
     data class Ledger(val partyId: Long) : Screen
     data object Reports : Screen
     data object PriceAdvice : Screen
+    data object Expiry : Screen
     data object PriceRules : Screen
     data object Bills : Screen
     data object Purchases : Screen
@@ -377,6 +378,7 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
             is Screen.Ledger -> LedgerScreen(app, s, nav, screen.partyId)
             Screen.Reports -> ReportsScreen(app, nav)
             Screen.PriceAdvice -> com.mks.store.ui.screens.PriceAdviceScreen(app, s, nav)
+            Screen.Expiry -> com.mks.store.ui.screens.ExpiryScreen(app, nav)
             Screen.PriceRules -> com.mks.store.ui.screens.PriceRulesScreen(app, nav)
             Screen.Bills -> BillsScreen(app, s, nav, billing)
             Screen.Purchases -> PurchasesScreen(app, nav)

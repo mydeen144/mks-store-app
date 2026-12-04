@@ -332,6 +332,13 @@ interface MksDao {
     @Query("SELECT productId, type, COALESCE(SUM(qtyChange), 0) AS qty FROM stock_moves WHERE createdAt >= :since GROUP BY productId, type")
     suspend fun moveSums(since: Long): List<MoveSum>
 
+    @Query("UPDATE products SET expiryDay = :day WHERE id = :id")
+    suspend fun setExpiry(id: Long, day: Long)
+
+    /** Items with an expiry date on stock that is still on the shelf. */
+    @Query("SELECT * FROM products WHERE isActive = 1 AND expiryDay > 0 AND currentStock > 0 ORDER BY expiryDay")
+    fun observeExpiring(): Flow<List<Product>>
+
     @Query("UPDATE products SET code = :code WHERE id = :id")
     suspend fun setCode(id: Long, code: String)
 

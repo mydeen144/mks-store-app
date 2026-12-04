@@ -152,6 +152,10 @@ object Reminders {
             val pct = dao.setting("low_pct")?.toIntOrNull() ?: com.mks.store.domain.StockLevel.DEFAULT_PCT
             val low = dao.products().filter { com.mks.store.domain.StockLevel.isLow(it.currentStock, it.minStock, it.fullStock, pct) }
             val names = low.map { if (ta) it.nameTa.ifBlank { it.nameEn } else it.nameEn.ifBlank { it.nameTa } }
+            // expiry: expired or within 3 days
+            val todayStart = today
+            val exp = dao.products().filter { it.expiryDay > 0 && it.currentStock > 0 && it.expiryDay <= Days.addDays(todayStart, 3) }
+            if (exp.isNotEmpty()) morning += "⏰ " + t("காலாவதி: ", "Expiry: ") + exp.take(5).joinToString(", ") { if (ta) it.nameTa.ifBlank { it.nameEn } else it.nameEn.ifBlank { it.nameTa } }
             if (names.isNotEmpty()) morning += "📦 " + t("Stock குறைவு: ", "Low stock: ") + names.take(5).joinToString(", ") + if (names.size > 5) " +${names.size - 5}" else ""
             if (row != null && morning.isNotEmpty()) notify(ctx, ID_FEST, t("இன்றைய குறிப்பு", "Today's note"), morning.joinToString("\n"), OPEN_DAY_IN)
         }

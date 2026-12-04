@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mks.store.MksApp
@@ -120,6 +121,9 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     var newItemName by remember { mutableStateOf<String?>(null) }
     var showCart by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CartLine?>(null) }
+    // expired stock can not be sold
+    var blocked by remember { mutableStateOf<Product?>(null) }
+    fun open(p: Product) { if (com.mks.store.ui.Expiry.expired(p)) blocked = p else adding = p }
     var budget by remember { mutableStateOf(false) }
 
     fun remove(line: CartLine) {
@@ -194,7 +198,8 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     fun scan() = com.mks.store.ui.Scan.barcode(ctx, t.ta) { code ->
         val p = products.firstOrNull { it.barcode == code }
         if (p != null) {
-            if (p.unitType == UnitType.PIECE && sellRateOf(p) > 0) {
+            if (com.mks.store.ui.Expiry.expired(p)) blocked = p
+            else if (p.unitType == UnitType.PIECE && sellRateOf(p) > 0) {
                 addOne(p)
                 Toast.makeText(ctx, displayName(p, t.ta) + " +1", Toast.LENGTH_SHORT).show()
             } else adding = p
@@ -252,7 +257,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
                     }
                     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(found, key = { it.id }) { p ->
-                            MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = { adding = p }) {
+                            MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp), onClick = { open(p) }) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(com.mks.store.domain.ItemCode.emojiOf(p), fontSize = 24.sp)
                                     Spacer(Modifier.width(10.dp))
@@ -270,10 +275,11 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
                         }
                     }
                 }
-                mode == 1 -> CodePad(products, Modifier.fillMaxSize().padding(horizontal = 16.dp)) { adding = it }
+                mode == 1 -> CodePad(products, Modifier.fillMaxSize().padding(horizontal = 16.dp)) { open(it) }
                 mode == 2 -> TileGrid(products, stats, bill, Modifier.fillMaxSize(), onTap = { p ->
-                    if (p.unitType == UnitType.PIECE && sellRateOf(p) > 0) addOne(p) else adding = p
-                }, onLong = { adding = it })
+                    if (com.mks.store.ui.Expiry.expired(p)) blocked = p
+                    else if (p.unitType == UnitType.PIECE && sellRateOf(p) > 0) addOne(p) else adding = p
+                }, onLong = { open(it) })
                 else -> LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         MkCard(Modifier.fillMaxWidth(), color = mk.primary, shape = RoundedCornerShape(24.dp), onClick = { listen() }) {
@@ -347,6 +353,20 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
             val i = bill.lines.indexOfFirst { it.key == line.key }
             if (i >= 0) bill.lines[i] = nl.copy(key = line.key)
             editing = null
+        }
+    }
+    blocked?.let { p ->
+        MkDialog({ blocked = null }) {
+            DialogTitle("⛔ " + t("காலாவதி ஆன பொருள்", "Expired item"))
+            Text(displayName(p, t.ta) + " · " + com.mks.store.ui.Expiry.fmt(p.expiryDay), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(t("காலாவதி ஆன பொருளை விக்க முடியாது. பழைய stock-ஐ \"வீணானது\"-ல போடுங்க. புது stock வந்திருந்தா தேதியை மாத்துங்க.",
+                "Expired stock can't be sold. Put the old stock under Spoiled. If new stock came in, change the date."), color = mk.sub, fontSize = 15.sp)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(t("தேதி மாத்து", "Change date"), onClick = { blocked = null; nav.go(Screen.ProductEdit(p.id)) }, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                PillButton(t("சரி", "OK"), onClick = { blocked = null }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
+            }
         }
     }
     if (budget) BudgetDialog(bill, s, onDismiss = { budget = false }, onEdit = { budget = false; editing = it })
@@ -504,6 +524,13 @@ private fun TileGrid(
                         Text(if (rate > 0) Fmt.rupees(rate) + Fmt.rateUnit(p.unitType) else t("விலை இல்ல", "No price"), color = if (rate > 0) mk.primary else mk.warningText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     Text(p.code, color = mk.sub, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
+                    val left = com.mks.store.ui.Expiry.daysLeft(p.expiryDay)
+                    if (left != null && left <= 7) {
+                        Text(if (left < 0) t("காலாவதி", "Expired") else if (left == 0L) t("இன்று", "Today") else t("$left நாள்", "${left}d"),
+                            color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).clip(RoundedCornerShape(8.dp))
+                                .background(if (left < 0) mk.danger else mk.warning).padding(horizontal = 6.dp, vertical = 1.dp))
+                    }
                     if (count > 0) {
                         // pieces: how many; weight: how much (500g)
                         val badge = if (p.unitType == UnitType.PIECE) count.toString() else Fmt.qty(inBill.sumOf { it.qty }, p.unitType)

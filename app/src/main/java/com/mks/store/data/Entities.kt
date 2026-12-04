@@ -113,7 +113,10 @@ data class Product(
     val lossBp: Int = -1,
     /** price at a nearby shop, for comparison; 0 = not known */
     @ColumnInfo(defaultValue = "0")
-    val compPaise: Long = 0
+    val compPaise: Long = 0,
+    /** earliest expiry date (day start) of the stock on the shelf; 0 = none / not tracked */
+    @ColumnInfo(defaultValue = "0")
+    val expiryDay: Long = 0
 )
 
 /** Total stock movement of one kind for one item. */
