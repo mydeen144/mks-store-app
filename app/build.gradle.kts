@@ -88,7 +88,7 @@ dependencies {
     // QR scanner from Google Play services: no camera permission, the app never sees the camera
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // Google sign-in for Drive backup (drive.file: only files this app makes)
-    implementation("com.google.android.gms:play-services-auth:21.2.0")
+    implementation("com.google.android.gms:play-services-auth:21.4.0")
 
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")

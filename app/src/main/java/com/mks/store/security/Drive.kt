@@ -68,19 +68,25 @@ object Drive {
      * Unlink: Google forgets the yes-answer (so the next link asks for an account again)
      * and the phone drops its saved token. Files already in Drive stay there.
      */
-    suspend fun unlink(ctx: Context) = withContext(Dispatchers.IO) {
-        val a = runCatching { authorize(ctx) }.getOrNull()
-        if (a is Auth.Token) {
-            runCatching {
-                val c = URL("https://oauth2.googleapis.com/revoke").openConnection() as HttpURLConnection
-                c.requestMethod = "POST"; c.doOutput = true
-                c.connectTimeout = 15_000; c.readTimeout = 15_000
-                c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                c.outputStream.use { it.write(("token=" + q(a.value)).toByteArray()) }
-                c.responseCode; c.disconnect()
-            }
-            runCatching { com.google.android.gms.auth.GoogleAuthUtil.clearToken(ctx, a.value) }
+    suspend fun unlink(ctx: Context) {
+        val client = Identity.getAuthorizationClient(ctx)
+        val r: AuthorizationResult? = suspendCancellableCoroutine { cont ->
+            client.authorize(request())
+                .addOnSuccessListener { cont.resume(it) }
+                .addOnFailureListener { cont.resume(null) }
         }
+        val token = r?.accessToken ?: return
+        val account = runCatching { r.toGoogleSignInAccount()?.account }.getOrNull()
+        if (account != null) {
+            // Google's own way: forget the yes-answer for this app on this account
+            suspendCancellableCoroutine<Unit> { cont ->
+                client.revokeAccess(
+                    com.google.android.gms.auth.api.identity.RevokeAccessRequest.builder()
+                        .setAccount(account).setScopes(listOf(Scope(SCOPE))).build()
+                ).addOnCompleteListener { cont.resume(Unit) }
+            }
+        }
+        withContext(Dispatchers.IO) { runCatching { com.google.android.gms.auth.GoogleAuthUtil.clearToken(ctx, token) } }
     }
 
     /** After the person said yes in Google's window. */
