@@ -343,6 +343,22 @@ interface MksDao {
     @Query("SELECT partyId, COALESCE(SUM(totalPaise), 0) AS total, MAX(createdAt) AS lastAt FROM purchases WHERE partyId IS NOT NULL AND createdAt >= :s AND createdAt < :e GROUP BY partyId")
     suspend fun supplierSums(s: Long, e: Long): List<SupplierSum>
 
+    // ---------- Units (தேங்காய், சில்லு, டஜன், மூட்டை …) ----------
+    @Query("SELECT * FROM product_units ORDER BY productId, forBuy, qty DESC")
+    fun observeUnits(): Flow<List<ProductUnit>>
+
+    @Insert
+    suspend fun insertUnit(u: ProductUnit): Long
+
+    @Query("DELETE FROM product_units WHERE id = :id")
+    suspend fun deleteUnit(id: Long)
+
+    @Query("DELETE FROM product_units WHERE productId = :pid")
+    suspend fun deleteUnitsOf(pid: Long)
+
+    @Query("UPDATE products SET unitType = :unit, currentStock = :stock, minStock = :min, fullStock = :full, costPaise = :cost, marginValue = :margin, updatedAt = :t WHERE id = :id")
+    suspend fun convertUnit(id: Long, unit: String, stock: Long, min: Long, full: Long, cost: Long, margin: Long, t: Long)
+
     @Query("SELECT * FROM stock_moves WHERE productId = :id ORDER BY createdAt DESC, id DESC LIMIT :n")
     suspend fun movesOf(id: Long, n: Int): List<StockMove>
 

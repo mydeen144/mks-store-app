@@ -86,10 +86,17 @@ object Fmt {
         return (whole.toString() + "." + frac.toString().padStart(digits, '0')).trimEnd('0').trimEnd('.')
     }
 
+    /** Show units in Tamil words (கிராம், கிலோ …). Set from the app language. */
+    @Volatile var tamil: Boolean = false
+
     fun qty(qty: Long, unitType: String): String {
         val neg = qty < 0
         val q = abs(qty)
-        val s = when (unitType) {
+        val s = if (tamil) when (unitType) {
+            UnitType.WEIGHT -> if (q >= 1000) trimDecimal(q, 1000) + " கிலோ" else "$q கிராம்"
+            UnitType.VOLUME -> if (q >= 1000) trimDecimal(q, 1000) + " லிட்டர்" else "$q மி.லி"
+            else -> "$q எண்"
+        } else when (unitType) {
             UnitType.WEIGHT -> if (q >= 1000) trimDecimal(q, 1000) + " kg" else "$q g"
             UnitType.VOLUME -> if (q >= 1000) trimDecimal(q, 1000) + " L" else "$q ml"
             else -> "$q"
@@ -97,11 +104,21 @@ object Fmt {
         return if (neg) "−$s" else s
     }
 
-    fun rateUnit(unitType: String): String = when (unitType) {
+    fun rateUnit(unitType: String): String = if (tamil) when (unitType) {
+        UnitType.WEIGHT -> "/கிலோ"
+        UnitType.VOLUME -> "/லிட்டர்"
+        else -> "/எண்"
+    } else when (unitType) {
         UnitType.WEIGHT -> "/kg"
         UnitType.VOLUME -> "/L"
         else -> "/pc"
     }
+
+    /** Costly loose items (spices, tea) read better per 100 g. */
+    fun rateLabel(ratePaise: Long, unitType: String, category: String): String =
+        if (unitType == UnitType.WEIGHT && (category == Catalog.SPICE || category == Catalog.TEA) && ratePaise >= 20_000)
+            rupees(ratePaise / 10) + (if (tamil) "/100 கிராம்" else "/100 g")
+        else rupees(ratePaise) + rateUnit(unitType)
 
     /** Value for an input box: paise -> "132.5" */
     fun moneyInput(paise: Long): String {

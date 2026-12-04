@@ -1,6 +1,7 @@
 package com.mks.store
 
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.map
 
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -19,6 +20,12 @@ class MksApp : Application() {
      * One live list of items for the whole app (cache): every screen reads this instead of
      * running its own query. Stays warm for 30 s after the last screen stops using it.
      */
+    /** All extra units, grouped by item (small table, kept warm like [products]). */
+    val units: kotlinx.coroutines.flow.StateFlow<Map<Long, List<com.mks.store.data.ProductUnit>>> by lazy {
+        db.dao().observeUnits().map { l -> l.groupBy { it.productId } }
+            .stateIn(appScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(30_000), emptyMap())
+    }
+
     val products: kotlinx.coroutines.flow.StateFlow<List<com.mks.store.data.Product>> by lazy {
         db.dao().observeProducts()
             .distinctUntilChanged()

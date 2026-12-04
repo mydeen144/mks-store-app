@@ -1,5 +1,7 @@
 package com.mks.store.ui.screens
 
+import androidx.compose.foundation.clickable
+
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 import android.app.Activity
@@ -101,6 +103,15 @@ fun makeLine(p: Product, amountMode: Boolean, qty: Long?, amount: Long?, gramSte
     }
 }
 
+/** One of an owner-made unit: "1 தேங்காய்" (by weight) or "சில்லு ₹5" (fixed price). */
+fun unitLine(p: Product, u: com.mks.store.data.ProductUnit, rateOverride: Long? = null): CartLine? {
+    val rate = rateOverride?.takeIf { it > 0 } ?: sellRateOf(p)
+    val amount = if (u.pricePaise > 0) u.pricePaise else Pricing.amountFor(rate, u.qty, p.unitType)
+    if (amount <= 0) return null
+    val named = p.copy(nameTa = p.nameTa.ifBlank { p.nameEn } + " · " + u.name, nameEn = p.nameEn.ifBlank { p.nameTa } + " · " + u.name)
+    return CartLine(named, u.qty, EntryMode.QTY, rate, p.costPaise, amount, Pricing.amountFor(p.costPaise, u.qty, p.unitType))
+}
+
 @Composable
 fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, startVoice: Boolean) {
     val mk = LocalMk.current
@@ -109,6 +120,16 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val allProducts by app.products.collectAsStateWithLifecycle()
     val products = remember(allProducts, s.showFruit) { s.visible(allProducts) }
+    val units by app.units.collectAsStateWithLifecycle()
+    /** a unit tapped again adds one more of it to the same line */
+    fun addUnit(p: Product, u: com.mks.store.data.ProductUnit) {
+        val one = unitLine(p, u) ?: return
+        val i = bill.lines.indexOfFirst { it.product.id == p.id && it.product.nameTa == one.product.nameTa }
+        if (i >= 0) {
+            val old = bill.lines[i]
+            bill.lines[i] = old.copy(qty = old.qty + one.qty, amount = old.amount + one.amount, cost = old.cost + one.cost)
+        } else bill.lines.add(one)
+    }
     // how often each item was bought in the last 30 days: most-sold tiles come first
     val since = remember { System.currentTimeMillis() - 30L * 24 * 3600 * 1000 }
     val stats by rememberFlow(initial = emptyList<com.mks.store.data.ItemStat>()) { app.db.dao().observeItemStats(since, Long.MAX_VALUE) }
@@ -263,7 +284,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(displayName(p, t.ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                                        Label(Fmt.rupees(sellRateOf(p)) + Fmt.rateUnit(p.unitType))
+                                        Label(Fmt.rateLabel(sellRateOf(p), p.unitType, p.category))
                                     }
                                     Text(p.code, color = mk.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -278,7 +299,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
                 mode == 1 -> CodePad(products, Modifier.fillMaxSize().padding(horizontal = 16.dp)) { open(it) }
                 mode == 2 -> TileGrid(products, stats, bill, Modifier.fillMaxSize(), onTap = { p ->
                     if (com.mks.store.ui.Expiry.expired(p)) blocked = p
-                    else if (p.unitType == UnitType.PIECE && sellRateOf(p) > 0) addOne(p) else adding = p
+                    else if (p.unitType == UnitType.PIECE && sellRateOf(p) > 0 && units[p.id].orEmpty().none { !it.forBuy }) addOne(p) else adding = p
                 }, onLong = { open(it) })
                 else -> LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -341,7 +362,7 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
         }
     }
     adding?.takeIf { sellRateOf(it) > 0L }?.let { p ->
-        AddItemDialog(p, s.gramStep, onDismiss = { adding = null }) { line ->
+        AddItemDialog(p, s.gramStep, units = units[p.id].orEmpty().filter { !it.forBuy }, onUnit = { u -> addUnit(p, u); adding = null; query = "" }, onDismiss = { adding = null }) { line ->
             bill.lines.add(line)
             adding = null
             query = ""
@@ -521,7 +542,7 @@ private fun TileGrid(
                         Text(com.mks.store.domain.ItemCode.emojiOf(p), fontSize = 30.sp)
                         Text(displayName(p, t.ta), color = mk.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, lineHeight = 16.sp,
                             overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Text(if (rate > 0) Fmt.rupees(rate) + Fmt.rateUnit(p.unitType) else t("விலை இல்ல", "No price"), color = if (rate > 0) mk.primary else mk.warningText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(if (rate > 0) Fmt.rateLabel(rate, p.unitType, p.category) else t("விலை இல்ல", "No price"), color = if (rate > 0) mk.primary else mk.warningText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     Text(p.code, color = mk.sub, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
                     val left = com.mks.store.ui.Expiry.daysLeft(p.expiryDay)
@@ -617,7 +638,11 @@ private fun BudgetDialog(bill: BillingState, s: AppSettings, onDismiss: () -> Un
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AddItemDialog(p: Product, gramStep: Long, initial: CartLine? = null, onDismiss: () -> Unit, onAdd: (CartLine) -> Unit) {
+fun AddItemDialog(
+    p: Product, gramStep: Long, initial: CartLine? = null,
+    units: List<com.mks.store.data.ProductUnit> = emptyList(), onUnit: ((com.mks.store.data.ProductUnit) -> Unit)? = null,
+    onDismiss: () -> Unit, onAdd: (CartLine) -> Unit
+) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val isPiece = p.unitType == UnitType.PIECE
@@ -654,9 +679,27 @@ fun AddItemDialog(p: Product, gramStep: Long, initial: CartLine? = null, onDismi
 
     MkDialog(onDismiss) {
         DialogTitle(displayName(p, t.ta))
-        Label(Fmt.rupees(rate) + Fmt.rateUnit(p.unitType) + " · Stock " + Fmt.qty(p.currentStock, p.unitType))
+        Label(Fmt.rateLabel(rate, p.unitType, p.category) + " · Stock " + Fmt.qty(p.currentStock, p.unitType))
         if (rate <= 0) Text(t("இந்த பொருளுக்கு விலை வைக்கல", "No price set for this item"), color = mk.dangerText, fontSize = 14.sp)
         Spacer(Modifier.height(12.dp))
+        // the owner's own units: 1 தேங்காய், அரை மூடி, சில்லு, டஜன் … one tap adds it
+        if (units.isNotEmpty() && onUnit != null && initial == null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                units.forEach { u ->
+                    val amt = if (u.pricePaise > 0) u.pricePaise else Pricing.amountFor(rate, u.qty, p.unitType)
+                    Column(
+                        Modifier.clip(RoundedCornerShape(16.dp)).background(mk.primary).clickable { onUnit(u) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(u.name, color = mk.onPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(Fmt.rupees(amt) + if (u.pricePaise == 0L && p.unitType != UnitType.PIECE) " (≈" + Fmt.qty(u.qty, p.unitType) + ")" else "", color = mk.onPrimary, fontSize = 13.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Label(t("இல்லைன்னா எடை / அளவு போடுங்க:", "Or enter the weight / quantity:"))
+            Spacer(Modifier.height(8.dp))
+        }
         if (!isPiece) {
             Segmented(listOf(t("அளவு", "Quantity"), t("₹ தொகை", "₹ Amount")), if (amountMode) 1 else 0, { amountMode = it == 1; text = "" })
             Spacer(Modifier.height(12.dp))

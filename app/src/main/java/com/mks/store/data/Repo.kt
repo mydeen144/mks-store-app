@@ -114,6 +114,51 @@ class Repo(private val db: AppDatabase) {
         dao.updateProduct(p.copy(aliases = merged, updatedAt = now()))
     }
 
+    // ---------------- Units ----------------
+
+    /** Starting units for a few common items (only where the item has none yet). */
+    suspend fun seedUnits() = db.withTransaction {
+        val have = dao.observeUnits().first().map { it.productId }.toSet()
+        fun add(p: Product, name: String, qty: Long, buy: Boolean = false) = ProductUnit(productId = p.id, name = name, qty = qty, pricePaise = 0, forBuy = buy)
+        for (p in dao.allProducts()) {
+            if (p.id in have) continue
+            val n = (p.nameEn + " " + p.nameTa).lowercase()
+            val list = when {
+                p.unitType == UnitType.WEIGHT && "coconut" in n && "oil" !in n -> listOf(add(p, "1 தேங்காய்", 350), add(p, "அரை மூடி", 175))
+                p.unitType == UnitType.WEIGHT && "drumstick" in n -> listOf(add(p, "1 காய்", 60))
+                p.unitType == UnitType.PIECE && ("egg" in n || "முட்டை" in n) && "cabbage" !in n -> listOf(add(p, "Tray", 30, true))
+                p.unitType == UnitType.WEIGHT && p.category == com.mks.store.domain.Catalog.GRAIN && "rice" in n -> listOf(add(p, "மூட்டை", 25_000, true))
+                else -> emptyList()
+            }
+            for (u in list) dao.insertUnit(u)
+        }
+    }
+
+    suspend fun addUnit(u: ProductUnit) {
+        require(u.name.isNotBlank() && u.qty > 0 && u.pricePaise >= 0)
+        dao.insertUnit(u.copy(name = u.name.trim()))
+    }
+
+    suspend fun deleteUnit(id: Long) = dao.deleteUnit(id)
+
+    /**
+     * An item kept in pieces but priced by weight (coconut): switch it to kg.
+     * Stock, alert levels and price are converted with the average weight of one piece.
+     */
+    suspend fun convertToWeight(id: Long, gramsEach: Long) = db.withTransaction {
+        require(gramsEach > 0)
+        val p = dao.product(id) ?: return@withTransaction
+        require(p.unitType == UnitType.PIECE)
+        val t = now()
+        val perKg = { paise: Long -> Pricing.roundDiv(paise * 1000, gramsEach) }
+        val margin = if (p.marginType == MarginType.FIXED) perKg(p.marginValue) else p.marginValue
+        dao.convertUnit(id, UnitType.WEIGHT, p.currentStock * gramsEach, p.minStock * gramsEach, p.fullStock * gramsEach, perKg(p.costPaise), margin, t)
+        dao.deleteUnitsOf(id)
+        dao.insertUnit(ProductUnit(productId = id, name = "1 " + p.nameTa.ifBlank { p.nameEn }, qty = gramsEach, pricePaise = 0, forBuy = false))
+        dao.insertMove(StockMove(productId = id, qtyChange = 0, type = MoveType.ADJUST, valuePaise = 0, refId = null, createdAt = t, note = "எண்ணிக்கை → கிலோ (1 = ${gramsEach}g)"))
+        logPrice(id, t)
+    }
+
     // ---------------- Fair prices ----------------
 
     /** Rules per group: the owner's, else the starting values. */

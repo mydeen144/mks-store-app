@@ -96,6 +96,7 @@ import kotlinx.coroutines.launch
 fun StockScreen(app: MksApp, s: AppSettings, nav: Nav, lowOnly: Boolean) {
     val mk = LocalMk.current
     val t = LocalTx.current
+    val stockUnits by app.units.collectAsStateWithLifecycle()
     val allP by app.products.collectAsStateWithLifecycle()
     val products = s.visible(allP)
     var filter by remember { mutableStateOf(if (lowOnly) 1 else 0) }
@@ -151,7 +152,12 @@ fun StockScreen(app: MksApp, s: AppSettings, nav: Nav, lowOnly: Boolean) {
                     else EmptyState(t("ஒன்னும் இல்ல", "Nothing here"), t("எல்லாம் போதுமான அளவு இருக்கு", "All good"))
                 }
             }
-            items(shown, key = { it.id }) { p -> StockRow(p, t.ta, Modifier.animateItem(), s.lowPct) { nav.go(Screen.ProductEdit(p.id)) } }
+            items(shown, key = { it.id }) { p ->
+                // weight items with a "1 தேங்காய்" unit: also show about how many pieces
+                val each = stockUnits[p.id]?.firstOrNull { !it.forBuy && it.pricePaise == 0L && p.unitType != UnitType.PIECE }
+                val approx = if (each != null && p.currentStock > 0) "≈ " + (p.currentStock / each.qty) + " × " + each.name.removePrefix("1 ") else ""
+                StockRow(p, t.ta, Modifier.animateItem(), s.lowPct, approx) { nav.go(Screen.ProductEdit(p.id)) }
+            }
             item { Spacer(Modifier.height(8.dp)) }
         }
         BottomNav(Tab.STOCK) { nav.tab(it) }
@@ -168,7 +174,7 @@ private fun MiniAction(label: String, modifier: Modifier, bg: androidx.compose.u
 }
 
 @Composable
-private fun StockRow(p: Product, ta: Boolean, modifier: Modifier, pct: Int = com.mks.store.domain.StockLevel.DEFAULT_PCT, onClick: () -> Unit) {
+private fun StockRow(p: Product, ta: Boolean, modifier: Modifier, pct: Int = com.mks.store.domain.StockLevel.DEFAULT_PCT, approx: String = "", onClick: () -> Unit) {
     val mk = LocalMk.current
     val low = com.mks.store.domain.StockLevel.isLow(p.currentStock, p.minStock, p.fullStock, pct)
     val warn = !low && com.mks.store.domain.StockLevel.isLow(p.currentStock, p.minStock * 2, p.fullStock, pct * 2)
@@ -191,7 +197,7 @@ private fun StockRow(p: Product, ta: Boolean, modifier: Modifier, pct: Int = com
             }
             Text(displayName(p, ta), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                Fmt.qty(p.currentStock, p.unitType), fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                Fmt.qty(p.currentStock, p.unitType) + if (approx.isNotEmpty()) "\n$approx" else "", fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 color = if (low) mk.dangerText else if (warn) mk.warningText else mk.successText
             )
         }
@@ -569,6 +575,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                     Switch(checked = daily, onCheckedChange = { daily = it })
                 }
             }
+            if (id != null) original?.let { UnitsEditor(app, it, nav) }
             if (id != null) {
                 Text(
                     if (showHistory) t("▲ வரலாறு மறை", "▲ Hide history") else t("▼ Stock / விலை வரலாறு", "▼ Stock / price history"),
@@ -926,7 +933,7 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     if (pickSupplier) PartyPickerDialog(app, PartyType.SUPPLIER, onPick = { supplier = it; pickSupplier = false }, onDismiss = { pickSupplier = false })
     if (pickProduct) ProductPickerDialog(app, onPick = { prefillQty = 0; prefillAmount = 0; lineFor = it; pickProduct = false }, onDismiss = { pickProduct = false })
     lineFor?.let { p ->
-        PurchaseLineDialog(p, s.gramStep, prefillQty, prefillAmount, onDismiss = { lineFor = null }) { lines.add(it); lineFor = null }
+        PurchaseLineDialog(p, s.gramStep, prefillQty, prefillAmount, app.units.value[p.id].orEmpty().filter { it.forBuy }, onDismiss = { lineFor = null }) { lines.add(it); lineFor = null }
     }
     newItem?.let { r ->
         QuickProductDialog(app, r.name, r, s.gramStep, onDismiss = { newItem = null }) { p, qty, total ->
@@ -940,8 +947,9 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun PurchaseLineDialog(p: Product, gramStep: Long, initialQty: Long, initialAmount: Long, onDismiss: () -> Unit, onAdd: (PurchaseLine) -> Unit) {
+private fun PurchaseLineDialog(p: Product, gramStep: Long, initialQty: Long, initialAmount: Long, packs: List<com.mks.store.data.ProductUnit>, onDismiss: () -> Unit, onAdd: (PurchaseLine) -> Unit) {
     val mk = LocalMk.current
     val t = LocalTx.current
     val factor = if (p.unitType == UnitType.PIECE) 1L else 1000L
@@ -951,13 +959,23 @@ private fun PurchaseLineDialog(p: Product, gramStep: Long, initialQty: Long, ini
     }
     var amount by remember { mutableStateOf(Fmt.moneyInput(initialAmount)) }
     var expiry by remember { mutableStateOf(0L) }
+    // bought in bags / boxes: count them, the app works out the kg / pieces
+    var pack by remember { mutableStateOf<com.mks.store.data.ProductUnit?>(null) }
     val dctx = androidx.compose.ui.platform.LocalContext.current
-    val q = Parse.decimal(qty, factor)
+    val q = pack?.let { pk -> Parse.decimal(qty, 1000L)?.let { it * pk.qty / 1000 } } ?: Parse.decimal(qty, factor)
     val a = Parse.money(amount)
     val rate = if (q != null && q > 0 && a != null) Pricing.roundDiv(a * factor, q) else null
     MkDialog(onDismiss) {
         DialogTitle(displayName(p, t.ta))
-        MkField(qty, { qty = it }, t("எவ்வளவு வாங்கினீங்க", "Quantity bought"), keyboard = KeyboardType.Decimal, suffix = unitLabel)
+        if (packs.isNotEmpty()) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipBtn(unitLabel, selected = pack == null) { pack = null; qty = "" }
+                packs.forEach { pk -> ChipBtn(pk.name + " (" + Fmt.qty(pk.qty, p.unitType) + ")", selected = pack == pk) { pack = pk; qty = "" } }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        MkField(qty, { qty = it }, pack?.let { t("எத்தனை ${it.name}", "How many ${it.name}") } ?: t("எவ்வளவு வாங்கினீங்க", "Quantity bought"), keyboard = KeyboardType.Decimal, suffix = pack?.name ?: unitLabel)
+        if (pack != null && q != null) Label("= " + Fmt.qty(q, p.unitType))
         Spacer(Modifier.height(8.dp))
         MkField(amount, { amount = it }, t("மொத்த விலை", "Total price"), keyboard = KeyboardType.Decimal, suffix = "₹")
         Spacer(Modifier.height(8.dp))
@@ -1075,6 +1093,125 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav, waste: Boolean = false)
         )
     }
     if (pick) ProductPickerDialog(app, onPick = { product = it; pick = false; qty = "" }, onDismiss = { pick = false })
+}
+
+/**
+ * The owner's own units for an item: selling (1 தேங்காய் ≈ 350 g, அரை மூடி, சில்லு ₹5, டஜன் 12, கட்டு, முழம்)
+ * and buying packs (மூட்டை 25 kg, பெட்டி 12, tray 30).
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun UnitsEditor(app: MksApp, p: Product, nav: Nav) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val all by app.units.collectAsStateWithLifecycle()
+    val list = all[p.id].orEmpty()
+    var adding by remember { mutableStateOf<Triple<String, Long, Boolean>?>(null) } // name, qty, forBuy
+    var convert by remember { mutableStateOf(false) }
+    val baseWord = when (p.unitType) { UnitType.WEIGHT -> t("கிராம்", "grams"); UnitType.VOLUME -> "ml"; else -> t("எண்ணிக்கை", "pieces") }
+    val name = p.nameTa.ifBlank { p.nameEn }
+    MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(20.dp)) {
+        Text(t("அலகுகள் (விக்க / வாங்க)", "Units (sell / buy)"), color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Label(t("உதா: 1 தேங்காய் ≈ 350 கிராம், சில்லு ₹5, டஜன் = 12, மூட்டை = 25 கிலோ", "E.g. 1 coconut ≈ 350 g, slice ₹5, dozen = 12, bag = 25 kg"))
+        list.forEach { u ->
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    (if (u.forBuy) "📦 " else "🛒 ") + u.name + " = " + Fmt.qty(u.qty, p.unitType) + (if (u.pricePaise > 0) " · " + Fmt.rupees(u.pricePaise) else "") +
+                        (if (u.forBuy) t(" (வாங்க)", " (buying)") else ""),
+                    color = mk.text, fontSize = 15.sp, modifier = Modifier.weight(1f)
+                )
+                IconBtn(Icons.Filled.Delete, t("நீக்கு", "Delete"), { scope.launch { app.repo.deleteUnit(u.id) } }, tint = mk.dangerText, size = 40.dp)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (p.unitType) {
+                UnitType.WEIGHT -> {
+                    ChipBtn("+ 1 $name") { adding = Triple("1 $name", 0L, false) }
+                    ChipBtn(t("+ அரை", "+ Half")) { adding = Triple(t("அரை", "Half"), 0L, false) }
+                    ChipBtn(t("+ சில்லு / கீற்று", "+ Slice")) { adding = Triple(t("சில்லு", "Slice"), 0L, false) }
+                    ChipBtn(t("+ மூட்டை (வாங்க)", "+ Bag (buy)")) { adding = Triple(t("மூட்டை", "Bag"), 25_000L, true) }
+                }
+                UnitType.VOLUME -> {
+                    ChipBtn(t("+ கேன் (வாங்க)", "+ Can (buy)")) { adding = Triple(t("கேன்", "Can"), 15_000L, true) }
+                }
+                else -> {
+                    ChipBtn(t("+ டஜன்", "+ Dozen")) { adding = Triple(t("டஜன்", "Dozen"), 12L, false) }
+                    ChipBtn(t("+ சீப்பு / கட்டு", "+ Bunch")) { adding = Triple(t("சீப்பு", "Bunch"), 0L, false) }
+                    ChipBtn(t("+ முழம்", "+ Muzham")) { adding = Triple(t("முழம்", "Muzham"), 1L, false) }
+                    ChipBtn(t("+ Tray (வாங்க)", "+ Tray (buy)")) { adding = Triple("Tray", 30L, true) }
+                    ChipBtn(t("+ பெட்டி (வாங்க)", "+ Box (buy)")) { adding = Triple(t("பெட்டி", "Box"), 12L, true) }
+                }
+            }
+            ChipBtn(t("+ வேற", "+ Other")) { adding = Triple("", 0L, false) }
+        }
+        if (p.unitType == UnitType.PIECE) {
+            Spacer(Modifier.height(10.dp))
+            PillButton(t("⚖️ எடைக்கு விலையா மாத்து (தேங்காய் மாதிரி)", "⚖️ Price by weight instead (like coconut)"), onClick = { convert = true },
+                color = mk.card2, textColor = mk.text, height = 46.dp, fontSize = 14, modifier = Modifier.fillMaxWidth())
+        }
+    }
+
+    adding?.let { (n0, q0, buy0) ->
+        var n by remember(n0) { mutableStateOf(n0) }
+        var buy by remember(n0) { mutableStateOf(buy0) }
+        val factor = if (p.unitType == UnitType.PIECE) 1L else 1L
+        var qText by remember(n0) { mutableStateOf(if (q0 > 0) q0.toString() else "") }
+        var price by remember(n0) { mutableStateOf("") }
+        var msg by remember(n0) { mutableStateOf("") }
+        MkDialog({ adding = null }) {
+            DialogTitle(t("புது அலகு", "New unit"))
+            Segmented(listOf(t("🛒 விக்க", "🛒 Selling"), t("📦 வாங்க", "📦 Buying")), if (buy) 1 else 0, { buy = it == 1 })
+            Spacer(Modifier.height(8.dp))
+            MkField(n, { n = it; msg = "" }, t("பெயர் (உதா: சில்லு)", "Name (e.g. slice)"))
+            Spacer(Modifier.height(8.dp))
+            MkField(qText, { qText = it.filter { c -> c.isDigit() }; msg = "" }, t("ஒண்ணுக்கு எவ்வளவு ($baseWord)", "How much in one ($baseWord)"), keyboard = KeyboardType.Number, suffix = baseWord)
+            if (!buy) {
+                Spacer(Modifier.height(8.dp))
+                MkField(price, { price = it; msg = "" }, t("நிலையான விலை (காலி = எடைக்கு கணக்கு)", "Fixed price (empty = by weight / rate)"), keyboard = KeyboardType.Decimal, suffix = "₹")
+                val q = qText.toLongOrNull()
+                val fixed = Parse.money(price)
+                if (q != null && q > 0 && fixed != null && fixed > 0) {
+                    val byRate = Pricing.amountFor(sellRateOf(p), q, p.unitType)
+                    if (byRate > 0) Label(t("எடைக்கு கணக்குப்படி ", "By rate it would be ") + Fmt.rupees(byRate) + if (fixed > byRate * 13 / 10) t(" · நிலையான விலை ரொம்ப அதிகம், நியாயமா பாருங்க", " · fixed price is much higher, check it is fair") else "")
+                }
+            }
+            if (msg.isNotEmpty()) Text(msg, color = mk.dangerText, fontSize = 14.sp)
+            Spacer(Modifier.height(12.dp))
+            PillButton(t("சேர்", "Add"), onClick = {
+                val q = qText.toLongOrNull()?.times(factor)
+                if (n.isBlank() || q == null || q <= 0) { msg = t("பெயரும் அளவும் வேணும்", "Name and amount needed"); return@PillButton }
+                scope.launch {
+                    app.repo.addUnit(com.mks.store.data.ProductUnit(productId = p.id, name = n, qty = q, pricePaise = if (buy) 0 else (Parse.money(price) ?: 0L), forBuy = buy))
+                    adding = null
+                }
+            }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+
+    if (convert) {
+        var g by remember { mutableStateOf("") }
+        MkDialog({ convert = false }) {
+            DialogTitle(t("எடைக்கு விலையா மாத்து", "Switch to price by weight"))
+            Text(t("ஒரு $name சராசரி எவ்வளவு கிராம்? Stock, விலை எல்லாம் கிலோவுக்கு மாறும். பில்லுல \"1 $name\" பட்டன் வரும்.",
+                "Average grams of one? Stock and price switch to kg. Billing gets a \"1 $name\" button."), color = mk.sub, fontSize = 15.sp)
+            Spacer(Modifier.height(8.dp))
+            MkField(g, { g = it.filter { c -> c.isDigit() } }, t("ஒண்ணுக்கு கிராம்", "Grams each"), keyboard = KeyboardType.Number, suffix = t("கிராம்", "g"))
+            Spacer(Modifier.height(12.dp))
+            PillButton(t("மாத்து", "Switch"), onClick = {
+                val v = g.toLongOrNull() ?: return@PillButton
+                if (v <= 0) return@PillButton
+                scope.launch {
+                    app.repo.convertToWeight(p.id, v)
+                    convert = false
+                    android.widget.Toast.makeText(ctx, t("மாத்தியாச்சு. விலையை சரிபாருங்க.", "Done. Please check the price."), android.widget.Toast.LENGTH_LONG).show()
+                    nav.back()
+                }
+            }, modifier = Modifier.fillMaxWidth())
+        }
+    }
 }
 
 /** Last stock movements (before → after, why) and price changes of one item. */

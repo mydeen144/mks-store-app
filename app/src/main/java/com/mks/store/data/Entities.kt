@@ -118,7 +118,48 @@ data class Product(
     val compPaise: Long = 0,
     /** earliest expiry date (day start) of the stock on the shelf; 0 = none / not tracked */
     @ColumnInfo(defaultValue = "0")
-    val expiryDay: Long = 0
+    val expiryDay: Long = 0,
+    /** price per unit for bulk buyers (hotels, shops); 0 = same as normal */
+    @ColumnInfo(defaultValue = "0")
+    val wholesalePaise: Long = 0
+)
+
+/**
+ * Another way to sell or buy an item, made by the owner:
+ * "1 தேங்காய்" ≈ 350 g (priced by weight), "சில்லு" 45 g for ₹5 (fixed price), "டஜன்" = 12, "மூட்டை" = 25 kg (for buying).
+ */
+@Entity(tableName = "product_units")
+data class ProductUnit(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val productId: Long,
+    val name: String,
+    /** how much of the base unit (g / ml / pieces) one of these is */
+    val qty: Long,
+    /** fixed price for one; 0 = worked out from the per-kg / per-piece rate */
+    val pricePaise: Long,
+    /** true = a buying pack (bag, box); false = a selling unit */
+    val forBuy: Boolean
+)
+
+/** Money taken out of / put into the drawer that is not a sale or an expense (owner's own money). */
+@Entity(tableName = "cash_moves")
+data class CashMove(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** + put in, − taken out */
+    val amountPaise: Long,
+    val note: String,
+    val createdAt: Long
+)
+
+/** A bill put on hold, or a phone / delivery order, to finish later. [data] = the lines as text. */
+@Entity(tableName = "held_bills")
+data class HeldBill(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val partyId: Long?,
+    val note: String,
+    val delivery: Boolean,
+    val data: String,
+    val createdAt: Long
 )
 
 /** Sales and profit of one shelf group. */
@@ -163,7 +204,10 @@ data class Party(
     val limitPaise: Long = 0,
     /** agreed days to pay back; 0 = not set */
     @ColumnInfo(defaultValue = "0")
-    val dueDays: Int = 0
+    val dueDays: Int = 0,
+    /** buys in bulk: gets the wholesale price */
+    @ColumnInfo(defaultValue = "0")
+    val wholesale: Boolean = false
 )
 
 data class PartyBalance(
@@ -230,7 +274,10 @@ data class Purchase(
     @ColumnInfo(defaultValue = "0")
     val extraPaise: Long = 0,
     /** goods sent back to the supplier: the purchase they came from */
-    val returnOf: Long? = null
+    val returnOf: Long? = null,
+    /** the payment went by UPI, not from the drawer */
+    @ColumnInfo(defaultValue = "0")
+    val paidUpi: Boolean = false
 )
 
 @Entity(tableName = "purchase_items", indices = [Index("purchaseId"), Index("productId")])
@@ -266,7 +313,10 @@ data class LedgerEntry(
     val billId: Long? = null,
     val purchaseId: Long? = null,
     val note: String = "",
-    val createdAt: Long
+    val createdAt: Long,
+    /** money moved by UPI, not through the drawer */
+    @ColumnInfo(defaultValue = "0")
+    val upi: Boolean = false
 )
 
 @Entity(tableName = "settings")
@@ -299,7 +349,10 @@ data class Expense(
     val category: String,
     val amountPaise: Long,
     val note: String = "",
-    val createdAt: Long
+    val createdAt: Long,
+    /** paid by UPI, so not from the drawer */
+    @ColumnInfo(defaultValue = "0")
+    val upi: Boolean = false
 )
 
 /**

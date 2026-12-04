@@ -60,7 +60,7 @@ object Catalog {
 காய்கறி|பூண்டு|Garlic|W||poondu
 காய்கறி|வாழைக்காய்|Raw banana|P||vazhakkai
 காய்கறி|எலுமிச்சை|Lemon|P||எலுமிச்சம்பழம்,lemon
-காய்கறி|தேங்காய்|Coconut|P||thengai
+காய்கறி|தேங்காய்|Coconut|W||thengai
 காய்கறி|கொத்தமல்லி|Coriander leaves|P||மல்லி இலை,kothamalli
 காய்கறி|கறிவேப்பிலை|Curry leaves|P||karuveppilai
 காய்கறி|புதினா|Mint|P||pudina

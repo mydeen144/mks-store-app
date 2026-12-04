@@ -12,8 +12,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         Product::class, PriceHistory::class, Party::class, Bill::class, BillItem::class,
         Purchase::class, PurchaseItem::class, StockMove::class, LedgerEntry::class, Setting::class,
         Expense::class, DayClose::class, SpecialDay::class
-    , PriceRule::class],
-    version = 14,
+    , PriceRule::class, ProductUnit::class, CashMove::class, HeldBill::class],
+    version = 15,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -130,9 +130,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS product_units (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, productId INTEGER NOT NULL, name TEXT NOT NULL, qty INTEGER NOT NULL, pricePaise INTEGER NOT NULL, forBuy INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS cash_moves (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, amountPaise INTEGER NOT NULL, note TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS held_bills (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, partyId INTEGER, note TEXT NOT NULL, delivery INTEGER NOT NULL, data TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN upi INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE ledger ADD COLUMN upi INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE purchases ADD COLUMN paidUpi INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE products ADD COLUMN wholesalePaise INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE parties ADD COLUMN wholesale INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, fileName(context))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                 .build()
     }
 }

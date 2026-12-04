@@ -163,7 +163,7 @@ data class AppSettings(
             gramStep = map["gram_step"]?.toLongOrNull() ?: 5L,
             raw = map,
             lowPct = map["low_pct"]?.toIntOrNull() ?: com.mks.store.domain.StockLevel.DEFAULT_PCT
-        ).also { Shelf.showFruit = map["show_fruit"] == "1" }
+        ).also { Shelf.showFruit = map["show_fruit"] == "1"; com.mks.store.domain.Fmt.tamil = map["lang"] != "en" }
     }
 }
 
@@ -269,6 +269,7 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
             app.repo.put("seed_v1", "1")
         }
         runCatching { app.repo.ensureCodes() }
+        if (app.db.dao().setting("units_v1") != "1") runCatching { app.repo.seedUnits(); app.repo.put("units_v1", "1") }
         if (com.mks.store.TestMode.on(app) && app.db.dao().setting("test_filled") != "1") {
             runCatching { app.repo.fillTestData(); app.repo.put("test_filled", "1") }
         }
