@@ -20,6 +20,23 @@ data class CartLine(
     val key: Long = keyGen.getAndIncrement()
 )
 
+/** Hidden group for the "இதர" item. */
+const val MISC = "__misc"
+
+/** Held bills are stored as plain text, one line per item. */
+object HeldCodec {
+    private fun clean(s: String) = s.replace('\t', ' ').replace('\n', ' ')
+    fun encode(lines: List<CartLine>): String = lines.joinToString("\n") {
+        listOf(it.product.id, it.qty, it.mode, it.sellRate, it.costRate, it.amount, it.cost, clean(it.product.nameTa), clean(it.product.nameEn)).joinToString("\t")
+    }
+    fun decode(data: String, products: Map<Long, Product>): List<CartLine> = data.lines().mapNotNull { l ->
+        val f = l.split('\t')
+        if (f.size < 9) return@mapNotNull null
+        val p = products[f[0].toLongOrNull() ?: return@mapNotNull null] ?: return@mapNotNull null
+        CartLine(p.copy(nameTa = f[7], nameEn = f[8]), f[1].toLong(), f[2], f[3].toLong(), f[4].toLong(), f[5].toLong(), f[6].toLong())
+    }
+}
+
 data class PurchaseLine(
     val product: Product,
     val qty: Long,
@@ -113,6 +130,23 @@ class Repo(private val db: AppDatabase) {
         val merged = (p.aliases.split(',').map { it.trim() }.filter { it.isNotEmpty() } + a).joinToString(",")
         dao.updateProduct(p.copy(aliases = merged, updatedAt = now()))
     }
+
+    // ---------------- Misc item, held bills ----------------
+
+    /** A hidden item used for "இதர" lines (things not in the list, bags, deposits). */
+    suspend fun miscProduct(): Product = db.withTransaction {
+        dao.setting("misc_id")?.toLongOrNull()?.let { id -> dao.product(id)?.let { return@withTransaction it } }
+        val id = dao.insertProduct(Product(nameTa = "இதர பொருள்", nameEn = "Misc item", unitType = UnitType.PIECE, costPaise = 0, marginType = MarginType.FIXED, marginValue = 0, category = MISC, updatedAt = now()))
+        put("misc_id", id.toString())
+        dao.product(id)!!
+    }
+
+    suspend fun holdBill(lines: List<CartLine>, partyId: Long?, note: String, delivery: Boolean): Long {
+        require(lines.isNotEmpty())
+        return dao.insertHeld(HeldBill(partyId = partyId, note = note.trim(), delivery = delivery, data = HeldCodec.encode(lines), createdAt = now()))
+    }
+
+    suspend fun deleteHeld(id: Long) = dao.deleteHeld(id)
 
     // ---------------- Units ----------------
 
@@ -268,7 +302,9 @@ class Repo(private val db: AppDatabase) {
         /** change not given: keep it as the customer's வரவு */
         keepChange: Boolean = false,
         /** pay this much of the bill from the customer's வரவு */
-        useVaravu: Long = 0
+        useVaravu: Long = 0,
+        /** Cash + UPI on one bill: the UPI part */
+        upiAmount: Long? = null
     ): BillResult {
         require(lines.isNotEmpty()) { "Empty bill" }
         require(receivedPaise >= 0) { "Bad amount" }
@@ -297,7 +333,11 @@ class Repo(private val db: AppDatabase) {
                     partyId = partyId, subtotalPaise = subtotal, roundOffPaise = roundOff, totalPaise = total,
                     receivedPaise = receivedPaise, changePaise = change, creditPaise = credit, status = status, createdAt = t,
                     // UPI with change paid back in cash: all of it came by UPI, the change left the drawer
-                    upiPaise = if (upi) (if (kept > 0) minOf(receivedPaise, payable) else receivedPaise) else 0L,
+                    upiPaise = when {
+                        upiAmount != null -> minOf(upiAmount, payable)
+                        upi -> if (kept > 0) minOf(receivedPaise, payable) else receivedPaise
+                        else -> 0L
+                    },
                     discountPaise = discountPaise, keptPaise = kept, fromVaravuPaise = use
                 )
             )
@@ -388,7 +428,7 @@ class Repo(private val db: AppDatabase) {
      */
     suspend fun savePurchase(
         partyId: Long?, lines: List<PurchaseLine>, paidPaise: Long, updateCost: Boolean, keepChange: Boolean = false,
-        discountPaise: Long = 0, extraPaise: Long = 0
+        discountPaise: Long = 0, extraPaise: Long = 0, paidUpi: Boolean = false
     ): Long {
         require(lines.isNotEmpty()) { "Empty purchase" }
         require(paidPaise >= 0 && discountPaise >= 0 && extraPaise >= 0)
@@ -400,7 +440,7 @@ class Repo(private val db: AppDatabase) {
         val landed = com.mks.store.domain.Landed.share(lines.map { it.amount }, extraPaise - discountPaise)
         return db.withTransaction {
             val t = now()
-            val pid = dao.insertPurchase(Purchase(partyId = partyId, totalPaise = total, paidPaise = minOf(paidPaise, total), creditPaise = credit, createdAt = t, discountPaise = discountPaise, extraPaise = extraPaise))
+            val pid = dao.insertPurchase(Purchase(partyId = partyId, totalPaise = total, paidPaise = minOf(paidPaise, total), creditPaise = credit, createdAt = t, discountPaise = discountPaise, extraPaise = extraPaise, paidUpi = paidUpi))
             val items = lines.mapIndexed { idx, it ->
                 val rate = if (it.qty > 0) Pricing.roundDiv(landed[idx] * Pricing.divisor(it.product.unitType), it.qty) else 0L
                 PurchaseItem(purchaseId = pid, productId = it.product.id, qty = it.qty, costRatePaise = rate, amountPaise = it.amount)
@@ -497,10 +537,18 @@ class Repo(private val db: AppDatabase) {
     suspend fun updateParty(p: Party) = dao.updateParty(p.copy(name = p.name.trim(), phone = p.phone.trim()))
 
     /** Money received from a customer, or paid to a supplier. */
-    suspend fun addPayment(partyId: Long, amount: Long, note: String) {
+    suspend fun addPayment(partyId: Long, amount: Long, note: String, upi: Boolean = false) {
         require(amount > 0)
-        dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.PAYMENT, amountPaise = -amount, note = note, createdAt = now()))
+        dao.insertLedger(LedgerEntry(partyId = partyId, type = LedgerType.PAYMENT, amountPaise = -amount, note = note, createdAt = now(), upi = upi))
     }
+
+    /** Owner's own money in (+) or out (−) of the drawer: not a sale, not an expense. */
+    suspend fun addCashMove(amount: Long, note: String) {
+        require(amount != 0L)
+        dao.insertCashMove(CashMove(amountPaise = amount, note = note.trim(), createdAt = now()))
+    }
+
+    suspend fun deleteCashMove(id: Long) = dao.deleteCashMove(id)
 
     /** Old balance or manual credit. */
     suspend fun addCredit(partyId: Long, amount: Long, note: String) {
@@ -584,9 +632,9 @@ class Repo(private val db: AppDatabase) {
 
     // ---------------- Expenses ----------------
 
-    suspend fun addExpense(category: String, amount: Long, note: String) {
+    suspend fun addExpense(category: String, amount: Long, note: String, upi: Boolean = false) {
         require(amount > 0)
-        dao.insertExpense(Expense(category = category, amountPaise = amount, note = note.trim(), createdAt = now()))
+        dao.insertExpense(Expense(category = category, amountPaise = amount, note = note.trim(), createdAt = now(), upi = upi))
     }
 
     suspend fun deleteExpense(id: Long): Expense? = db.withTransaction {

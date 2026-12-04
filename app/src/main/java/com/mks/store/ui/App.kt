@@ -75,6 +75,7 @@ sealed interface Screen {
     data object PriceAdvice : Screen
     data object Expiry : Screen
     data object Business : Screen
+    data object CashMoves : Screen
     data object PriceRules : Screen
     data object Bills : Screen
     data object Purchases : Screen
@@ -154,7 +155,7 @@ data class AppSettings(
     /** Fruit is hidden until the owner turns it on */
     val showFruit: Boolean get() = raw["show_fruit"] == "1"
     fun visible(list: List<com.mks.store.data.Product>) =
-        if (showFruit) list else list.filter { it.category != com.mks.store.domain.Catalog.FRUIT }
+        list.filter { it.category != com.mks.store.data.MISC && (showFruit || it.category != com.mks.store.domain.Catalog.FRUIT) }
     companion object {
         fun from(map: Map<String, String>) = AppSettings(
             ta = map["lang"] != "en",
@@ -382,6 +383,7 @@ private fun MainNav(app: MksApp, s: AppSettings, openTarget: String?, onOpened: 
             Screen.PriceAdvice -> com.mks.store.ui.screens.PriceAdviceScreen(app, s, nav)
             Screen.Expiry -> com.mks.store.ui.screens.ExpiryScreen(app, nav)
             Screen.Business -> com.mks.store.ui.screens.BusinessScreen(app, s, nav)
+            Screen.CashMoves -> com.mks.store.ui.screens.CashMovesScreen(app, nav)
             Screen.PriceRules -> com.mks.store.ui.screens.PriceRulesScreen(app, nav)
             Screen.Bills -> BillsScreen(app, s, nav, billing)
             Screen.Purchases -> PurchasesScreen(app, nav)

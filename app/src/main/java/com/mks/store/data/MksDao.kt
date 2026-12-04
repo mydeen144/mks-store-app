@@ -190,6 +190,38 @@ interface MksDao {
     )
     fun observePayments(type: String, s: Long, e: Long): Flow<Long>
 
+    /** the cash part of [observePayments] (UPI payments don't touch the drawer) */
+    @Query(
+        "SELECT COALESCE(-SUM(l.amountPaise), 0) FROM ledger l JOIN parties p ON p.id = l.partyId " +
+            "WHERE p.type = :type AND l.type = 'PAYMENT' AND l.upi = 0 AND l.createdAt >= :s AND l.createdAt < :e"
+    )
+    fun observePaymentsCash(type: String, s: Long, e: Long): Flow<Long>
+
+    @Query("SELECT COALESCE(SUM(amountPaise), 0) FROM expenses WHERE upi = 0 AND createdAt >= :s AND createdAt < :e")
+    fun observeExpenseCash(s: Long, e: Long): Flow<Long>
+
+    @Insert
+    suspend fun insertCashMove(m: CashMove): Long
+
+    @Query("DELETE FROM cash_moves WHERE id = :id")
+    suspend fun deleteCashMove(id: Long)
+
+    @Query("SELECT * FROM cash_moves WHERE createdAt >= :s AND createdAt < :e ORDER BY createdAt DESC")
+    fun observeCashMoves(s: Long, e: Long): Flow<List<CashMove>>
+
+    @Query("SELECT COALESCE(SUM(amountPaise), 0) FROM cash_moves WHERE createdAt >= :s AND createdAt < :e")
+    fun observeCashMoveSum(s: Long, e: Long): Flow<Long>
+
+    // ---------- Held bills / phone orders ----------
+    @Insert
+    suspend fun insertHeld(h: HeldBill): Long
+
+    @Query("DELETE FROM held_bills WHERE id = :id")
+    suspend fun deleteHeld(id: Long)
+
+    @Query("SELECT * FROM held_bills ORDER BY createdAt")
+    fun observeHeld(): Flow<List<HeldBill>>
+
     @Query("SELECT COALESCE(SUM(totalPaise), 0) FROM purchases WHERE createdAt >= :s AND createdAt < :e")
     fun observePurchases(s: Long, e: Long): Flow<Long>
 
@@ -279,7 +311,7 @@ interface MksDao {
     fun observeExpenseTotal(s: Long, e: Long): Flow<Long>
 
     /** cash out for purchases: paid to the supplier + transport / loading paid on the spot */
-    @Query("SELECT COALESCE(SUM(paidPaise + extraPaise), 0) FROM purchases WHERE createdAt >= :s AND createdAt < :e")
+    @Query("SELECT COALESCE(SUM(CASE WHEN paidUpi = 1 THEN 0 ELSE paidPaise END + extraPaise), 0) FROM purchases WHERE createdAt >= :s AND createdAt < :e")
     fun observePurchasePaid(s: Long, e: Long): Flow<Long>
 
     @Query("SELECT bi.* FROM bill_items bi JOIN bills b ON b.id = bi.billId WHERE b.returnOf = :billId AND b.status = 'RETURN'")

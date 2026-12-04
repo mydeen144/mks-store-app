@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Mic
@@ -146,6 +147,10 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
     var blocked by remember { mutableStateOf<Product?>(null) }
     fun open(p: Product) { if (com.mks.store.ui.Expiry.expired(p)) blocked = p else adding = p }
     var budget by remember { mutableStateOf(false) }
+    var holding by remember { mutableStateOf(false) }
+    var showHeld by remember { mutableStateOf(false) }
+    var misc by remember { mutableStateOf(false) }
+    val held by rememberFlow(initial = emptyList<com.mks.store.data.HeldBill>()) { app.db.dao().observeHeld() }
 
     fun remove(line: CartLine) {
         val i = bill.lines.indexOf(line)
@@ -241,6 +246,10 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
             title = t("புது பில்", "New bill"),
             onBack = { nav.back() }
         ) {
+            if (bill.lines.isNotEmpty()) {
+                IconBtn(Icons.Filled.Pause, t("நிறுத்தி வை", "Hold"), { holding = true }, tint = mk.text, bg = mk.card)
+                Spacer(Modifier.width(8.dp))
+            }
             val p = bill.party
             Row(
                 Modifier.height(44.dp).clip(RoundedCornerShape(50)).background(if (p != null) mk.primaryBg else mk.card)
@@ -258,6 +267,17 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
             Box(Modifier.weight(1f)) { MkField(query, { query = it }, t("தேடு: பெயர் / Code", "Search: name / code")) }
             Spacer(Modifier.width(8.dp))
             IconBtn(Icons.Filled.QrCodeScanner, "Barcode", { scan() }, tint = mk.primary, bg = mk.primaryBg, size = 52.dp)
+            Spacer(Modifier.width(8.dp))
+            IconBtn(Icons.Filled.Add, t("இதர பொருள்", "Other item"), { misc = true }, tint = mk.primary, bg = mk.primaryBg, size = 52.dp)
+        }
+        if (held.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "⏸ " + t("நிறுத்தி வச்ச பில் / order: ${held.size} · திறக்க தட்டு", "Held bills / orders: ${held.size} · tap to open"),
+                color = mk.warningText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(mk.warningBg)
+                    .clickable { showHeld = true }.padding(horizontal = 12.dp, vertical = 10.dp)
+            )
         }
         Spacer(Modifier.height(10.dp))
         if (query.isBlank()) {
@@ -388,6 +408,58 @@ fun BillingScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState, sta
                 PillButton(t("தேதி மாத்து", "Change date"), onClick = { blocked = null; nav.go(Screen.ProductEdit(p.id)) }, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
                 PillButton(t("சரி", "OK"), onClick = { blocked = null }, color = mk.card2, textColor = mk.text, height = 48.dp, fontSize = 15, modifier = Modifier.weight(1f))
             }
+        }
+    }
+    if (holding) HoldDialog(onDismiss = { holding = false }) { note, delivery, charge ->
+        scope.launch {
+            val lines = bill.lines.toList().toMutableList()
+            if (charge > 0) {
+                val m = app.repo.miscProduct()
+                lines += CartLine(m.copy(nameTa = "டெலிவரி கட்டணம்", nameEn = "Delivery charge"), 1, EntryMode.QTY, charge, 0, charge, 0)
+            }
+            app.repo.holdBill(lines, bill.party?.id, note, delivery)
+            bill.clear(); holding = false
+            Toast.makeText(ctx, t("நிறுத்தி வச்சாச்சு. மேலே தட்டி திறக்கலாம்.", "Held. Tap the bar above to open it again."), Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (showHeld) MkDialog({ showHeld = false }) {
+        DialogTitle(t("நிறுத்தி வச்சவை", "Held bills / orders"))
+        val byId = allProducts.associateBy { it.id }
+        LazyColumn(Modifier.height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(held, key = { it.id }) { h ->
+                val lines = remember(h.id, byId.size) { com.mks.store.data.HeldCodec.decode(h.data, byId) }
+                MkCard(Modifier.fillMaxWidth(), padding = 12.dp, shape = RoundedCornerShape(16.dp)) {
+                    Text(
+                        (if (h.delivery) "📞 " else "⏸ ") + Fmt.time(h.createdAt) + " · " + t("${lines.size} பொருள்", "${lines.size} items") + " · " + Fmt.rupees(lines.sumOf { it.amount }),
+                        color = mk.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
+                    )
+                    if (h.note.isNotBlank()) Label(h.note)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(t("திற", "Open"), onClick = {
+                            scope.launch {
+                                // a bill already on screen is put on hold first, nothing is lost
+                                if (bill.lines.isNotEmpty()) app.repo.holdBill(bill.lines.toList(), bill.party?.id, t("தானா நிறுத்தியது", "Held automatically"), false)
+                                bill.clear()
+                                bill.lines.addAll(lines)
+                                bill.party = h.partyId?.let { app.db.dao().party(it) }
+                                app.repo.deleteHeld(h.id)
+                                showHeld = false
+                            }
+                        }, height = 44.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                        PillButton(t("நீக்கு", "Delete"), onClick = { scope.launch { app.repo.deleteHeld(h.id) } },
+                            color = mk.dangerBg, textColor = mk.dangerText, height = 44.dp, fontSize = 15, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+    if (misc) MiscItemDialog(onDismiss = { misc = false }) { name, amount, cost ->
+        scope.launch {
+            val m = app.repo.miscProduct()
+            val n = name.ifBlank { t("இதர பொருள்", "Other item") }
+            bill.lines.add(CartLine(m.copy(nameTa = n, nameEn = n), 1, EntryMode.QTY, amount, cost, amount, cost))
+            misc = false
         }
     }
     if (budget) BudgetDialog(bill, s, onDismiss = { budget = false }, onEdit = { budget = false; editing = it })
@@ -595,6 +667,59 @@ private fun CartRow(line: CartLine, ta: Boolean, modifier: Modifier, onEdit: () 
                 IconBtn(Icons.Filled.Close, t("நீக்கு", "Remove"), onRemove, tint = mk.dangerText, bg = mk.dangerBg, size = 40.dp)
             }
         }
+    }
+}
+
+/** Put the bill aside: a customer who forgot something, or a phone / delivery order. */
+@Composable
+private fun HoldDialog(onDismiss: () -> Unit, onHold: (String, Boolean, Long) -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    var note by remember { mutableStateOf("") }
+    var delivery by remember { mutableStateOf(false) }
+    var charge by remember { mutableStateOf("") }
+    MkDialog(onDismiss) {
+        DialogTitle(t("பில்லை நிறுத்தி வை", "Hold this bill"))
+        MkField(note, { note = it }, t("குறிப்பு (பெயர், முகவரி…)", "Note (name, address…)"))
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(t("📞 Phone order / டெலிவரி", "📞 Phone order / delivery"), color = mk.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = delivery, onCheckedChange = { delivery = it })
+        }
+        if (delivery) MkField(charge, { charge = it }, t("டெலிவரி கட்டணம் (இருந்தா)", "Delivery charge (if any)"), keyboard = KeyboardType.Decimal, suffix = "₹")
+        Spacer(Modifier.height(12.dp))
+        PillButton(t("நிறுத்தி வை", "Hold"), onClick = { onHold(note, delivery, if (delivery) Parse.money(charge) ?: 0L else 0L) }, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Something not in the list (or a bag / deposit returned): a name and a price, no stock. */
+@Composable
+private fun MiscItemDialog(onDismiss: () -> Unit, onAdd: (String, Long, Long) -> Unit) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    var name by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var cost by remember { mutableStateOf("") }
+    var back by remember { mutableStateOf(false) }
+    val a = Parse.money(amount)
+    MkDialog(onDismiss) {
+        DialogTitle(t("இதர பொருள்", "Other item"))
+        Segmented(listOf(t("➕ விக்கிறது", "➕ Selling"), t("➖ திருப்பி (deposit)", "➖ Refund (deposit)")), if (back) 1 else 0, { back = it == 1 })
+        Spacer(Modifier.height(8.dp))
+        MkField(name, { name = it }, t("பெயர் (உதா: பை, பாட்டில்)", "Name (e.g. bag, bottle)"))
+        Spacer(Modifier.height(8.dp))
+        MkField(amount, { amount = it }, t("தொகை", "Amount"), keyboard = KeyboardType.Decimal, suffix = "₹", big = true)
+        if (!back) {
+            Spacer(Modifier.height(8.dp))
+            MkField(cost, { cost = it }, t("வாங்கின விலை (தெரிஞ்சா; காலி = லாபம் கணக்கில்ல)", "Cost (if known; empty = no profit counted)"), keyboard = KeyboardType.Decimal, suffix = "₹")
+        }
+        Spacer(Modifier.height(12.dp))
+        PillButton(t("சேர்", "Add"), enabled = a != null && a > 0, onClick = {
+            val v = a ?: return@PillButton
+            // unknown cost = same as the price, so no made-up profit
+            val c = if (back) 0L else Parse.money(cost)?.coerceAtMost(v) ?: v
+            onAdd(name.trim(), if (back) -v else v, if (back) 0L else c)
+        }, modifier = Modifier.fillMaxWidth())
     }
 }
 

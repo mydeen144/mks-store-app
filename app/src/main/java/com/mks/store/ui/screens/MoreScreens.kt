@@ -5,6 +5,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -110,6 +111,7 @@ fun ExpensesScreen(app: MksApp, s: AppSettings, nav: Nav) {
         note = text
     }
     val v = Parse.money(amount)
+    var upiPaid by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         Header(t("கடை செலவு", "Shop expenses"), onBack = { nav.back() }, subtitle = t("லாபத்துல இருந்து கழியும்", "Comes off the profit")) {
@@ -124,11 +126,13 @@ fun ExpensesScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 MkField(amount, { amount = it }, t("தொகை", "Amount"), keyboard = KeyboardType.Decimal, suffix = "₹")
                 Spacer(Modifier.height(8.dp))
                 MkField(note, { note = it }, t("குறிப்பு (விருப்பம்)", "Note (optional)"))
+                Spacer(Modifier.height(8.dp))
+                com.mks.store.ui.Segmented(listOf(t("💵 கல்லாவுல இருந்து", "💵 From drawer"), "📱 UPI"), if (upiPaid) 1 else 0, { upiPaid = it == 1 })
                 Spacer(Modifier.height(10.dp))
                 PillButton(t("சேமி", "Save"), icon = Icons.Filled.Check, enabled = v != null && v > 0, modifier = Modifier.fillMaxWidth(), onClick = {
                     val a = v ?: return@PillButton
                     scope.launch {
-                        app.repo.addExpense(cat, a, note)
+                        app.repo.addExpense(cat, a, note, upiPaid)
                         amount = ""; note = ""
                         Toast.makeText(ctx, t("சேமிச்சாச்சு", "Saved"), Toast.LENGTH_SHORT).show()
                     }
@@ -315,11 +319,13 @@ fun DayCloseScreen(app: MksApp, s: AppSettings, nav: Nav, day: Long) {
                 MkField(opening.orEmpty(), { opening = it }, t("Day In-ல இருந்தது", "At Day In"), keyboard = KeyboardType.Decimal, suffix = "₹")
                 Spacer(Modifier.height(6.dp))
                 ReportLine(t("+ பில் ரொக்கம்", "+ Cash from bills"), rep.cash)
-                ReportLine(t("+ கடன் வசூல்", "+ Credit collected"), rep.collected)
-                ReportLine(t("− சரக்குக்கு கொடுத்தது", "− Paid for stock"), rep.purchasePaid + rep.supplierPaid)
-                ReportLine(t("− செலவு", "− Expenses"), rep.expenses)
-                val vNet = rep.expected - (rep.opening + rep.cash + rep.collected - rep.purchasePaid - rep.supplierPaid - rep.expenses)
-                if (vNet != 0L) ReportLine(t("± சில்லறை வரவு", "± வரவு cash"), vNet)
+                ReportLine(t("+ கடன் வசூல் (ரொக்கம்)", "+ Credit collected (cash)"), rep.collectedCash)
+                ReportLine(t("− சரக்குக்கு கொடுத்தது (ரொக்கம்)", "− Paid for stock (cash)"), rep.purchasePaid + rep.supplierPaidCash)
+                ReportLine(t("− செலவு (ரொக்கம்)", "− Expenses (cash)"), rep.expensesCash)
+                if (rep.varavuCash != 0L) ReportLine(t("± சில்லறை வரவு", "± வரவு cash"), rep.varavuCash)
+                if (rep.ownMoney != 0L) ReportLine(t("± சொந்த பணம் (எடுத்தது / போட்டது)", "± Owner's money in / out"), rep.ownMoney)
+                Text(t("+ சொந்த பணம் / எடுத்தது பதிய", "+ Record owner's money in / out"), color = mk.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { nav.go(Screen.CashMoves) }.padding(vertical = 4.dp))
                 if (rep.varavuList.isNotEmpty()) Label(t("நாம கொடுக்க வேண்டிய வரவு: ", "வரவு we hold: ") + Fmt.rupees(rep.varavuList.sumOf { it.amount }) + " · " + t("${rep.varavuList.size} பேர்", "${rep.varavuList.size} people"))
                 HorizontalDivider(Modifier.padding(vertical = 6.dp), color = mk.line)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -524,5 +530,56 @@ private fun ReportLine(label: String, value: Long?, text: String? = null) {
         Text(label, color = mk.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))
         val v = text ?: value?.let { Fmt.rupees(it) }
         if (v != null) Text(v, color = mk.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+
+/** The owner's own money in or out of the drawer (home expenses, bank, change brought from home). Not a sale, not an expense. */
+@Composable
+fun CashMovesScreen(app: MksApp, nav: Nav) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val scope = rememberCoroutineScope()
+    val today = remember { com.mks.store.domain.Days.today() }
+    val list by rememberFlow(initial = emptyList<com.mks.store.data.CashMove>()) { app.db.dao().observeCashMoves(today.first, today.second) }
+    var out by remember { mutableStateOf(true) }
+    var amount by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    val v = Parse.money(amount)
+    Column(Modifier.fillMaxSize()) {
+        Header(t("கல்லா: எடுத்தது / போட்டது", "Drawer: owner's money"), onBack = { nav.back() })
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Label(t("வீட்டு செலவுக்கு எடுத்தது, bank-ல போட்டது, வீட்டுல இருந்து சில்லறை கொண்டு வந்தது. இது செலவும் இல்ல, விற்பனையும் இல்ல. கல்லா கணக்கு சரியா வர மட்டும்.",
+                    "Taken for home, put in the bank, change brought from home. Not an expense or a sale; only so the drawer adds up."))
+                Spacer(Modifier.height(8.dp))
+                com.mks.store.ui.Segmented(listOf(t("➖ எடுத்தேன்", "➖ Took out"), t("➕ போட்டேன்", "➕ Put in")), if (out) 0 else 1, { out = it == 0 })
+                Spacer(Modifier.height(8.dp))
+                MkField(amount, { amount = it }, t("தொகை", "Amount"), keyboard = KeyboardType.Decimal, suffix = "₹")
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(t("வீட்டு செலவு", "Home use"), t("Bank-ல போட்டேன்", "To bank"), t("சில்லறை கொண்டு வந்தேன்", "Brought change"), t("வேற", "Other"))
+                        .forEach { c -> ChipBtn(c, selected = note == c) { note = c } }
+                }
+                Spacer(Modifier.height(10.dp))
+                PillButton(t("சேமி", "Save"), enabled = v != null && v > 0, modifier = Modifier.fillMaxWidth(), onClick = {
+                    val a = v ?: return@PillButton
+                    com.mks.store.ui.DayState.needOpen { scope.launch { app.repo.addCashMove(if (out) -a else a, note); amount = ""; note = "" } }
+                })
+                Spacer(Modifier.height(10.dp))
+                Label(t("இன்று", "Today"))
+            }
+            items(list, key = { it.id }) { m ->
+                MkCard(Modifier.fillMaxWidth(), padding = 14.dp, shape = RoundedCornerShape(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text((if (m.amountPaise < 0) "➖ " else "➕ ") + Fmt.rupees(kotlin.math.abs(m.amountPaise)), color = if (m.amountPaise < 0) mk.dangerText else mk.successText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Label(Fmt.time(m.createdAt) + if (m.note.isNotBlank()) " · " + m.note else "")
+                        }
+                        IconBtn(Icons.Filled.Delete, t("நீக்கு", "Delete"), { scope.launch { app.repo.deleteCashMove(m.id) } }, tint = mk.dangerText)
+                    }
+                }
+            }
+        }
     }
 }

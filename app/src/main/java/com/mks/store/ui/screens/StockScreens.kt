@@ -792,6 +792,7 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
     var discText by remember { mutableStateOf("") }
     var transText by remember { mutableStateOf("") }
     var showCosts by remember { mutableStateOf(false) }
+    var paidUpi by remember { mutableStateOf(false) }
     val products by app.products.collectAsStateWithLifecycle()
 
     // Voice: "கத்திரிக்காய் 2.5 கிலோ 100 ரூபா" adds the line straight away
@@ -887,6 +888,8 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
                     Spacer(Modifier.height(6.dp))
                 }
                 MkField(paid, { paid = it; error = "" }, t("கொடுத்த பணம் (காலி = முழுசா)", "Paid now (empty = full)"), keyboard = KeyboardType.Decimal, suffix = "₹")
+                Spacer(Modifier.height(6.dp))
+                Segmented(listOf(t("💵 கல்லாவுல இருந்து", "💵 From drawer"), "📱 UPI"), if (paidUpi) 1 else 0, { paidUpi = it == 1 })
                 if (credit > 0) Text(t("Supplier-க்கு பாக்கி ", "Due to supplier ") + Fmt.rupees(credit), color = mk.dangerText, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
                 if (extra > 0) {
                     Text(t("Supplier தர வேண்டிய சில்லறை ", "Change due from supplier ") + Fmt.rupees(extra), color = mk.successText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
@@ -919,7 +922,7 @@ fun PurchaseScreen(app: MksApp, s: AppSettings, nav: Nav) {
                 scope.launch {
                     try {
                         app.repo.savePurchase(supplier?.id, lines.toList(), paidV ?: total, updateCost, keepChange = keepExtra && extra > 0,
-                            discountPaise = discP, extraPaise = transP.coerceAtLeast(0))
+                            discountPaise = discP, extraPaise = transP.coerceAtLeast(0), paidUpi = paidUpi)
                         Toast.makeText(ctx, t("Stock-ல சேர்த்தாச்சு", "Added to stock"), Toast.LENGTH_SHORT).show()
                         nav.back()
                     } catch (e: Exception) {

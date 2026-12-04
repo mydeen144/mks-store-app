@@ -184,18 +184,29 @@ fun PartyPickerDialog(app: MksApp, type: String, onPick: (Party) -> Unit, onDism
 
 /** Asks for an amount (and an optional note). */
 @Composable
-fun AmountDialog(title: String, button: String, onSave: (Long, String) -> Unit, onDismiss: () -> Unit, initial: Long = 0) {
+fun AmountDialog(
+    title: String, button: String, onSave: (Long, String) -> Unit, onDismiss: () -> Unit, initial: Long = 0,
+    /** when set, asks Cash or UPI (UPI does not touch the drawer) */
+    onSaveUpi: ((Long, String, Boolean) -> Unit)? = null
+) {
     val t = LocalTx.current
     var text by remember { mutableStateOf(Fmt.moneyInput(initial)) }
     var note by remember { mutableStateOf("") }
+    var upi by remember { mutableStateOf(false) }
     val amount = Parse.money(text)
     MkDialog(onDismiss) {
         DialogTitle(title)
-        MkField(text, { text = it }, t("தொகை (₹)", "Amount (₹)"), keyboard = KeyboardType.Decimal)
+        MkField(text, { text = it }, t("தொகை (₹)", "Amount (₹)"), keyboard = KeyboardType.Decimal, suffix = "₹")
         Spacer(Modifier.height(8.dp))
+        if (onSaveUpi != null) {
+            com.mks.store.ui.Segmented(listOf(t("💵 ரொக்கம்", "💵 Cash"), "📱 UPI"), if (upi) 1 else 0, { upi = it == 1 })
+            Spacer(Modifier.height(8.dp))
+        }
         MkField(note, { note = it }, t("குறிப்பு (விருப்பம்)", "Note (optional)"))
         Spacer(Modifier.height(14.dp))
-        PillButton(button, onClick = { if (amount != null && amount > 0) onSave(amount, note.trim()) }, enabled = amount != null && amount > 0, modifier = Modifier.fillMaxWidth())
+        PillButton(button, onClick = {
+            if (amount != null && amount > 0) { if (onSaveUpi != null) onSaveUpi(amount, note.trim(), upi) else onSave(amount, note.trim()) }
+        }, enabled = amount != null && amount > 0, modifier = Modifier.fillMaxWidth())
     }
 }
 

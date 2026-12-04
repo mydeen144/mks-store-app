@@ -98,6 +98,10 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var upi by remember { mutableStateOf(false) }
+    // Cash + UPI on one bill
+    var split by remember { mutableStateOf(false) }
+    var cashPart by remember { mutableStateOf("") }
+    var upiPart by remember { mutableStateOf("") }
     var keep by remember { mutableStateOf(false) }
     var useVaravu by remember { mutableStateOf(true) }
     val upiId = s.raw["upi_id"].orEmpty()
@@ -112,7 +116,11 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
     val payable = total - use
 
     // Empty box = customer gave exact money.
-    val received = if (text.isBlank()) payable else Parse.money(text)
+    val received = if (split) {
+        val c = if (cashPart.isBlank()) 0L else Parse.money(cashPart)
+        val u = if (upiPart.isBlank()) 0L else Parse.money(upiPart)
+        if (c == null || u == null) null else c + u
+    } else if (text.isBlank()) payable else Parse.money(text)
     val change = if (received != null && received > payable) received - payable else 0L
     val credit = if (received != null && received < payable) payable - received else 0L
     val keeping = keep && change > 0
@@ -134,7 +142,10 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
         scope.launch {
             try {
                 val before = bill.lines.map { it.product.id }.distinct().mapNotNull { app.db.dao().product(it) }
-                val res = app.repo.saveBill(bill.lines.toList(), bill.party?.id, s.roundStep, r, upi = upi && r > 0, discountPaise = discount, keepChange = keeping, useVaravu = use)
+                val res = app.repo.saveBill(
+                    bill.lines.toList(), bill.party?.id, s.roundStep, r, upi = !split && upi && r > 0, discountPaise = discount, keepChange = keeping, useVaravu = use,
+                    upiAmount = if (split) Parse.money(upiPart) ?: 0L else null
+                )
                 val pid = bill.party?.id
                 val crossed = before.mapNotNull { old ->
                     val now = app.db.dao().product(old.id) ?: return@mapNotNull null
@@ -197,8 +208,23 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
 
             // 3. Cash or UPI, and how much they gave
             if (payable > 0 || text.isNotBlank()) {
-                com.mks.store.ui.Segmented(listOf(t("ரொக்கம்", "Cash"), "UPI / GPay"), if (upi) 1 else 0, { upi = it == 1 })
-                if (upi && com.mks.store.domain.Upi.valid(upiId)) {
+                com.mks.store.ui.Segmented(listOf(t("ரொக்கம்", "Cash"), "UPI / GPay", t("இரண்டும்", "Both")), if (split) 2 else if (upi) 1 else 0, {
+                    split = it == 2; upi = it == 1
+                    if (split && upiPart.isBlank()) upiPart = Fmt.moneyInput(payable)
+                })
+                if (split) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MkField(cashPart, { cashPart = it; error = "" }, t("ரொக்கம்", "Cash"), keyboard = KeyboardType.Decimal, suffix = "₹", modifier = Modifier.weight(1f))
+                        MkField(upiPart, { upiPart = it; error = "" }, "UPI", keyboard = KeyboardType.Decimal, suffix = "₹", modifier = Modifier.weight(1f))
+                    }
+                    val upiNow = Parse.money(upiPart) ?: 0L
+                    if (upiNow > 0 && com.mks.store.domain.Upi.valid(upiId)) MkCard(Modifier.fillMaxWidth(), padding = 16.dp, shape = RoundedCornerShape(24.dp)) {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            com.mks.store.ui.QrCode(com.mks.store.domain.Upi.link(upiId, s.shopName, upiNow, "MKS bill"), 180.dp)
+                            Text("UPI " + Fmt.rupees(upiNow), color = mk.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else if (upi && com.mks.store.domain.Upi.valid(upiId)) {
                     val amt = (received ?: payable).coerceAtLeast(0)
                     if (amt > 0) MkCard(Modifier.fillMaxWidth(), padding = 16.dp, shape = RoundedCornerShape(24.dp)) {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -212,8 +238,8 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
                     Text(t("QR காட்ட Settings-ல UPI ID போடுங்க", "Add your UPI ID in Settings to show a QR"), color = mk.primary, fontSize = 14.sp,
                         modifier = Modifier.clickable { nav.go(Screen.Settings) })
                 }
-                MkField(text, { text = it; error = "" }, if (upi) t("UPI-ல வந்தது (காலி = சரியா)", "Paid by UPI (empty = exact)") else t("Customer கொடுத்தது (காலி = சரியா)", "Customer gave (empty = exact)"), keyboard = KeyboardType.Decimal, suffix = "₹")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!split) MkField(text, { text = it; error = "" }, if (upi) t("UPI-ல வந்தது (காலி = சரியா)", "Paid by UPI (empty = exact)") else t("Customer கொடுத்தது (காலி = சரியா)", "Customer gave (empty = exact)"), keyboard = KeyboardType.Decimal, suffix = "₹")
+                if (!split) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChipBtn(t("சரியா", "Exact"), selected = text.isBlank()) { text = "" }
                     if (!upi) notes.forEach { n -> ChipBtn(Fmt.rupees(n), selected = received == n && text.isNotBlank()) { text = (n / 100).toString() } }
                     ChipBtn(t("முழு கடன்", "Full credit"), selected = text == "0") { text = "0" }

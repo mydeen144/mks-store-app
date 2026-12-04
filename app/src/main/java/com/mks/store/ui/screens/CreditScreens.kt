@@ -399,6 +399,7 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
             t("சேமி", "Save"),
             initial = if (balance > 0) balance else 0,
             onSave = { amt, note -> scope.launch { app.repo.addPayment(partyId, amt, note); payDialog = false } },
+            onSaveUpi = { amt, note, upi -> scope.launch { app.repo.addPayment(partyId, amt, note, upi); payDialog = false } },
             onDismiss = { payDialog = false }
         )
     }

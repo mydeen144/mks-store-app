@@ -88,7 +88,8 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val roundOff by rememberFlow(initial = 0L) { dao.observeRoundOff(start, end) }
     val homeUse by rememberFlow(initial = 0L) { dao.observeHomeUse(start, end) }
     val cashSales by rememberFlow(initial = 0L) { dao.observeCashSales(start, end) }
-    val collected by rememberFlow(initial = 0L) { dao.observePayments(PartyType.CUSTOMER, start, end) }
+    val collected by rememberFlow(initial = 0L) { dao.observePaymentsCash(PartyType.CUSTOMER, start, end) }
+    val ownMoney by rememberFlow(initial = 0L) { dao.observeCashMoveSum(start, end) }
     val varavuIn by rememberFlow(initial = 0L) { dao.observeVaravuCash(PartyType.CUSTOMER, start, end) }
     val low by rememberFlow(s.lowPct, initial = emptyList<Product>()) { dao.observeLowStock(s.lowPct) }
     val noPrice by rememberFlow(initial = 0) { dao.observeMissingPriceCount() }
@@ -99,7 +100,7 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
     val waste by rememberFlow(initial = 0L) { dao.observeWaste(start, end) }
     val expenses by rememberFlow(initial = 0L) { dao.observeExpenseTotal(start, end) }
     val profit = com.mks.store.domain.Accounts.profit(margin, roundOff, discount, homeUse, waste, expenses)
-    val cashIn = cashSales - upi + collected + varavuIn
+    val cashIn = cashSales - upi + collected + varavuIn + ownMoney
 
     val dayRow by rememberFlow(initial = null as com.mks.store.data.DayClose?) { dao.observeDayClose(start) }
     Box(Modifier.fillMaxSize()) {
@@ -171,6 +172,13 @@ fun HomeScreen(app: MksApp, s: AppSettings, nav: Nav) {
         }
 
         // Only when something needs attention
+        val heldBills by rememberFlow(initial = emptyList<com.mks.store.data.HeldBill>()) { dao.observeHeld() }
+        if (heldBills.isNotEmpty()) {
+            val orders = heldBills.count { it.delivery }
+            Alert(Icons.Filled.Warning, mk.warning, mk.warningBg,
+                t("⏸ ${heldBills.size} பில் காத்திருக்கு" + if (orders > 0) " ($orders phone order)" else "", "⏸ ${heldBills.size} bills waiting" + if (orders > 0) " ($orders phone orders)" else "")
+            ) { nav.go(Screen.Billing()) }
+        }
         val expiring by rememberFlow(initial = emptyList<Product>()) { dao.observeExpiring() }
         val expiredN = expiring.count { com.mks.store.ui.Expiry.expired(it) }
         val soonN = expiring.count { com.mks.store.ui.Expiry.soon(it) }
