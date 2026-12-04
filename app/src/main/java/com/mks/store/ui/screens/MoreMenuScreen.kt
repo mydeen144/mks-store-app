@@ -71,6 +71,7 @@ fun MoreMenuScreen(nav: Nav) {
             Label(t("பார்க்க", "Look up"))
             Item(Icons.Filled.Inventory, "Stock") { nav.tab(Tab.STOCK) }
             Item(Icons.Filled.BarChart, "Report") { nav.tab(Tab.REPORTS) }
+            Item(Icons.Filled.BarChart, t("📊 வியாபார நிலை (மாத லாப நஷ்டம், supplier)", "📊 Business status (monthly P&L, suppliers)")) { nav.go(Screen.Business) }
             Item(Icons.Filled.LocalOffer, t("💡 விலை ஆலோசனை", "💡 Price advice")) { nav.go(Screen.PriceAdvice) }
             Item(Icons.Filled.ReceiptLong, t("பழைய பில்", "Past bills")) { nav.go(Screen.Bills) }
             Item(Icons.Filled.History, t("பழைய சரக்கு", "Past purchases")) { nav.go(Screen.Purchases) }

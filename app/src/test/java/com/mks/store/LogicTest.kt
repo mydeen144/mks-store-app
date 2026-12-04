@@ -483,6 +483,14 @@ class LogicTest {
         assertEquals(2500, pe.learnedLossBp(5_000, 5_000, 0, 5_000))
     }
 
+    @Test fun profitAndLossExample() {
+        // opening stock 10,000 + purchases 5,000 − closing 4,000 = COGS 11,000; sales 15,000 → gross 4,000; expenses 1,000 → net 3,000
+        val cogs = 1_000_000L + 500_000L - 400_000L
+        val gross = 1_500_000L - cogs
+        assertEquals(400_000L, gross)
+        assertEquals(300_000L, com.mks.store.domain.Accounts.profit(gross, 0, 0, 0, 0, 100_000L))
+    }
+
     @Test fun landedCost() {
         // ₹600 + ₹400 of goods, ₹40 transport, ₹10 discount → ₹30 shared 60:40
         assertEquals(listOf(61800L, 41200L), com.mks.store.domain.Landed.share(listOf(60000L, 40000L), 4000L - 1000L))

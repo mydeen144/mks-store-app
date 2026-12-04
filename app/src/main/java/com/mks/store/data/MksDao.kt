@@ -333,6 +333,16 @@ interface MksDao {
     @Query("SELECT productId, type, COALESCE(SUM(qtyChange), 0) AS qty FROM stock_moves WHERE createdAt >= :since GROUP BY productId, type")
     suspend fun moveSums(since: Long): List<MoveSum>
 
+    @Query(
+        "SELECT p.category AS category, COALESCE(SUM(bi.amountPaise), 0) AS sales, COALESCE(SUM(bi.amountPaise - bi.costPaise), 0) AS margin " +
+            "FROM bill_items bi JOIN bills b ON b.id = bi.billId JOIN products p ON p.id = bi.productId " +
+            "WHERE b.status != 'CANCELLED' AND b.createdAt >= :s AND b.createdAt < :e GROUP BY p.category ORDER BY margin DESC"
+    )
+    suspend fun categoryProfit(s: Long, e: Long): List<CatProfit>
+
+    @Query("SELECT partyId, COALESCE(SUM(totalPaise), 0) AS total, MAX(createdAt) AS lastAt FROM purchases WHERE partyId IS NOT NULL AND createdAt >= :s AND createdAt < :e GROUP BY partyId")
+    suspend fun supplierSums(s: Long, e: Long): List<SupplierSum>
+
     @Query("SELECT * FROM stock_moves WHERE productId = :id ORDER BY createdAt DESC, id DESC LIMIT :n")
     suspend fun movesOf(id: Long, n: Int): List<StockMove>
 

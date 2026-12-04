@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.mks.store.MksApp
 import com.mks.store.data.LedgerEntry
 import com.mks.store.data.LedgerType
+import com.mks.store.domain.Parse
 import com.mks.store.data.Party
 import com.mks.store.data.PartyBalance
 import com.mks.store.data.PartyType
@@ -180,6 +182,15 @@ fun CreditScreen(app: MksApp, s: AppSettings, nav: Nav) {
                                 if (pb.balance > 0 && days != null) {
                                     AgeChip(days, if (days == 0) t("இன்று", "today") else t("$days நாள்", "$days days"))
                                     Spacer(Modifier.width(6.dp))
+                                    // past the agreed days (a reminder only; never interest)
+                                    if (pb.party.dueDays > 0 && days > pb.party.dueDays) {
+                                        Text("⏰ " + t("தவணை தாண்டியது", "overdue"), color = mk.dangerText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                }
+                                if (pb.balance > 0 && pb.party.limitPaise > 0 && pb.balance > pb.party.limitPaise) {
+                                    Text(t("எல்லை தாண்டியது", "over limit"), color = mk.dangerText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.width(6.dp))
                                 }
                                 if (pb.party.phone.isNotBlank()) Label(pb.party.phone)
                             }
@@ -222,11 +233,13 @@ fun CreditScreen(app: MksApp, s: AppSettings, nav: Nav) {
 }
 
 @Composable
-fun PartyEditDialog(party: Party?, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null, onSave: (String, String) -> Unit) {
+fun PartyEditDialog(party: Party?, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null, onTerms: ((Long, Int) -> Unit)? = null, onSave: (String, String) -> Unit) {
     val mk = LocalMk.current
     val t = LocalTx.current
     var name by remember { mutableStateOf(party?.name ?: "") }
     var phone by remember { mutableStateOf(party?.phone ?: "") }
+    var limit by remember { mutableStateOf(party?.limitPaise?.takeIf { it > 0 }?.let { Fmt.moneyInput(it) } ?: "") }
+    var days by remember { mutableStateOf(party?.dueDays?.takeIf { it > 0 }?.toString() ?: "") }
     val pickContact = com.mks.store.ui.rememberContactPicker { n, ph -> if (name.isBlank() || party == null) name = n; phone = ph }
     MkDialog(onDismiss) {
         DialogTitle(if (party == null) t("புதுசா சேர்", "Add person") else t("மாற்று", "Edit"))
@@ -235,8 +248,19 @@ fun PartyEditDialog(party: Party?, onDismiss: () -> Unit, onDelete: (() -> Unit)
         MkField(name, { name = it }, t("பெயர்", "Name"))
         Spacer(Modifier.height(8.dp))
         MkField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(13) }, t("Phone (WhatsApp)", "Phone (WhatsApp)"), keyboard = KeyboardType.Phone)
+        if (onTerms != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MkField(limit, { limit = it }, t("கடன் எல்லை", "Credit limit"), keyboard = KeyboardType.Decimal, suffix = "₹", modifier = Modifier.weight(1f))
+                MkField(days, { days = it.filter { c -> c.isDigit() }.take(3) }, t("கட்ட நாள்", "Pay within"), keyboard = KeyboardType.Number, suffix = t("நாள்", "days"), modifier = Modifier.weight(1f))
+            }
+            Label(t("பேசி ஒத்துக்கிட்டது. காலி = இல்ல. தாமதத்துக்கு வட்டி எப்பவும் கிடையாது.", "As agreed together. Empty = none. Never any interest for late payment."))
+        }
         Spacer(Modifier.height(14.dp))
-        PillButton(t("சேமி", "Save"), onClick = { onSave(name.trim(), phone.trim()) }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth())
+        PillButton(t("சேமி", "Save"), onClick = {
+            onTerms?.invoke(Parse.money(limit) ?: 0L, days.toIntOrNull() ?: 0)
+            onSave(name.trim(), phone.trim())
+        }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth())
         if (onDelete != null) {
             Spacer(Modifier.height(8.dp))
             PillButton(t("இவரை நீக்கு", "Delete this person"), onClick = onDelete, icon = Icons.Filled.Delete, color = mk.dangerBg, textColor = mk.dangerText, modifier = Modifier.fillMaxWidth())
@@ -270,6 +294,12 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
                 try {
                     ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + p.phone)))
                 } catch (e: Exception) { }
+            })
+            IconBtn(Icons.Filled.Description, t("கணக்கு அறிக்கை", "Statement"), {
+                scope.launch {
+                    val f = com.mks.store.ui.ListPdf.write(ctx, "MKS_statement_${p.id}", statementText(s, p, entries, balance, t.ta))
+                    com.mks.store.ui.ListPdf.share(ctx, f)
+                }
             })
             IconBtn(Icons.Filled.Edit, t("மாற்று", "Edit"), { editDialog = true })
         }
@@ -402,11 +432,12 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
         )
     }
     if (editDialog) {
+        var terms by remember { mutableStateOf(p.limitPaise to p.dueDays) }
         PartyEditDialog(p, onDismiss = { editDialog = false }, onDelete = {
             if (balance != 0L) Toast.makeText(ctx, t("பாக்கி இருக்கு. முதல்ல கணக்கை முடிங்க", "There is a balance. Settle it first"), Toast.LENGTH_LONG).show()
             else { editDialog = false; confirmDelete = true }
-        }) { name, phone ->
-            scope.launch { app.repo.updateParty(p.copy(name = name, phone = phone)); editDialog = false }
+        }, onTerms = { l, d -> terms = l to d }) { name, phone ->
+            scope.launch { app.repo.updateParty(p.copy(name = name, phone = phone, limitPaise = terms.first, dueDays = terms.second)); editDialog = false }
         }
     }
     if (confirmDelete) {
@@ -446,4 +477,50 @@ fun LedgerScreen(app: MksApp, s: AppSettings, nav: Nav, partyId: Long) {
             })
         }
     }
+}
+
+
+/** Customer / supplier statement: every entry with the running balance. Plain, no interest. */
+fun statementText(s: AppSettings, p: Party, entries: List<LedgerEntry>, balance: Long, ta: Boolean): String {
+    fun t(a: String, b: String) = if (ta) a else b
+    val isCustomer = p.type == PartyType.CUSTOMER
+    val sb = StringBuilder()
+    sb.append(s.shopName).append(" — ").append(t("கணக்கு அறிக்கை", "Statement")).append('\n')
+    sb.append(p.name).append(if (p.phone.isNotBlank()) " · " + p.phone else "").append('\n')
+    sb.append(t("தேதி: ", "Date: ")).append(Fmt.dateTime(System.currentTimeMillis())).append('\n')
+    if (p.limitPaise > 0 || p.dueDays > 0) sb.append(
+        (if (p.limitPaise > 0) t("கடன் எல்லை ", "Limit ") + Fmt.rupees(p.limitPaise) + "  " else "") +
+            (if (p.dueDays > 0) t("கட்ட வேண்டிய நாள் ", "Pay within ") + p.dueDays + t(" நாள்", " days") else "")
+    ).append('\n')
+    sb.append('\n')
+    var run = 0L
+    for (e in entries.sortedWith(compareBy({ it.createdAt }, { it.id }))) {
+        run += e.amountPaise
+        val what = when (e.type) {
+            LedgerType.CREDIT -> if (isCustomer) t("கடன் (பில்)", "Credit (bill)") else t("சரக்கு கடன்", "Goods on credit")
+            LedgerType.PAYMENT -> if (isCustomer) t("பணம் வந்தது", "Paid") else t("பணம் கொடுத்தது", "Paid to them")
+            LedgerType.CANCEL -> t("பில் ரத்து", "Bill cancelled")
+            LedgerType.ADVANCE, LedgerType.ADVANCE_UPI -> t("வரவு / முன்பணம்", "Advance / change kept")
+            LedgerType.REFUND -> t("வரவு திருப்பி", "Advance returned")
+            LedgerType.USE -> t("வரவில் பில்", "Bill from advance")
+            LedgerType.PRETURN -> t("சரக்கு திருப்பி", "Goods returned")
+            else -> e.type
+        }
+        val amt = (if (e.amountPaise >= 0) "+ " else "− ") + Fmt.rupees(kotlin.math.abs(e.amountPaise))
+        sb.append(Fmt.dateTime(e.createdAt)).append("   ").append(what)
+        if (e.note.isNotBlank()) sb.append(" (").append(e.note).append(")")
+        sb.append("   ").append(amt).append("   = ").append(Fmt.rupees(run)).append('\n')
+    }
+    sb.append('\n')
+    sb.append(
+        when {
+            balance > 0 && isCustomer -> t("மொத்த பாக்கி: ", "Total due: ") + Fmt.rupees(balance)
+            balance > 0 -> t("நாம் கொடுக்க வேண்டியது: ", "We owe: ") + Fmt.rupees(balance)
+            balance < 0 && isCustomer -> t("உங்கள் வரவு: ", "Your advance: ") + Fmt.rupees(-balance)
+            balance < 0 -> t("அவர்களிடம் நம் வரவு: ", "They hold for us: ") + Fmt.rupees(-balance)
+            else -> t("கணக்கு சரி ✓", "All settled ✓")
+        }
+    ).append('\n')
+    sb.append(t("வட்டி எதுவும் சேர்க்கப்படவில்லை.", "No interest is ever added."))
+    return sb.toString()
 }

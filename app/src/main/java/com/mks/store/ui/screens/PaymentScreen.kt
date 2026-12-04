@@ -227,6 +227,10 @@ fun PaymentScreen(app: MksApp, s: AppSettings, nav: Nav, bill: BillingState) {
                     Text(t("கடன் (பாக்கி)", "Credit (balance)"), color = mk.warningText, fontSize = 16.sp)
                     Text(Fmt.rupees(credit), color = mk.warningText, fontSize = 38.sp, fontWeight = FontWeight.Bold)
                     if (p == null) Text(t("மேல Customer தேர்ந்தெடுங்க", "Pick the customer above"), color = mk.warningText, fontSize = 14.sp)
+                    if (p != null && p.limitPaise > 0 && balance + credit > p.limitPaise) {
+                        Spacer(Modifier.height(6.dp))
+                        com.mks.store.ui.WarnBox(t("கடன் எல்லை ${Fmt.rupees(p.limitPaise)} தாண்டுது (மொத்தம் ${Fmt.rupees(balance + credit)})", "Over the credit limit ${Fmt.rupees(p.limitPaise)} (total ${Fmt.rupees(balance + credit)})"))
+                    }
                 }
                 change > 0 -> MkCard(Modifier.fillMaxWidth(), color = mk.successBg, padding = 18.dp, shape = RoundedCornerShape(24.dp)) {
                     Text(t("சில்லறை", "Change"), color = mk.successText, fontSize = 16.sp)

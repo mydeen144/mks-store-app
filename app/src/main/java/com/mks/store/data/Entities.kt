@@ -121,6 +121,12 @@ data class Product(
     val expiryDay: Long = 0
 )
 
+/** Sales and profit of one shelf group. */
+data class CatProfit(val category: String, val sales: Long, val margin: Long)
+
+/** What was bought from one supplier in a period. */
+data class SupplierSum(val partyId: Long, val total: Long, val lastAt: Long)
+
 /** Total stock movement of one kind for one item. */
 data class MoveSum(val productId: Long, val type: String, val qty: Long)
 
@@ -151,7 +157,13 @@ data class Party(
     val name: String,
     val phone: String = "",
     val type: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** most credit we agree to give; 0 = no limit. Never any interest. */
+    @ColumnInfo(defaultValue = "0")
+    val limitPaise: Long = 0,
+    /** agreed days to pay back; 0 = not set */
+    @ColumnInfo(defaultValue = "0")
+    val dueDays: Int = 0
 )
 
 data class PartyBalance(
