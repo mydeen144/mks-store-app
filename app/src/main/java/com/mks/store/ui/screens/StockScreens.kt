@@ -235,7 +235,14 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
     var code by remember { mutableStateOf("") }
     var emoji by remember { mutableStateOf("") }
     var barcode by remember { mutableStateOf("") }
+    var mrp by remember { mutableStateOf("") }
+    var lossText by remember { mutableStateOf("") }
+    var comp by remember { mutableStateOf("") }
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val rules by androidx.compose.runtime.produceState(initialValue = com.mks.store.domain.PriceEngine.defaults.associateBy { it.category }) { value = app.repo.priceRules() }
+    val learned by androidx.compose.runtime.produceState(initialValue = emptyMap<Long, Int>(), id) {
+        if (id != null) app.db.dao().product(id)?.let { value = app.repo.learnedLoss(listOf(it)) }
+    }
 
     val factor = if (unit == UnitType.PIECE) 1L else 1000L
 
@@ -309,17 +316,27 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 daily = p.isDaily
                 category = p.category
                 code = p.code; emoji = p.emoji; barcode = p.barcode
+                mrp = if (p.mrpPaise > 0) Fmt.moneyInput(p.mrpPaise) else ""
+                lossText = if (p.lossBp >= 0) java.math.BigDecimal.valueOf(p.lossBp.toLong()).movePointLeft(2).stripTrailingZeros().toPlainString() else ""
+                comp = if (p.compPaise > 0) Fmt.moneyInput(p.compPaise) else ""
             }
             loaded = true
         }
     }
 
     val costP = Parse.money(cost)
-    // selling price left empty = normal 10% margin
+    // Fair price: real cost after the usual loss, then the group's profit range
+    val rule = rules[category] ?: com.mks.store.domain.PriceEngine.defaultFor(category)
+    val mrpP = Parse.money(mrp)?.takeIf { it > 0 } ?: 0L
+    val ownLoss = lossText.takeIf { it.isNotBlank() }?.let { Parse.percentBp(it)?.toInt() }
+    val lossUsed = ownLoss ?: id?.let { learned[it] } ?: rule.lossBp
+    val suggestions = if (costP != null) com.mks.store.domain.PriceEngine.suggest(costP, lossUsed, rule, mrpP) else emptyList()
+    val balanced = suggestions.getOrNull(minOf(1, suggestions.size - 1))
+    // selling price left empty = the balanced fair price
     val defaultMargin = marginMode == 2 && margin.isBlank()
-    val marginPercent = marginMode == 0 || defaultMargin
+    val marginPercent = marginMode == 0
     val marginV: Long? = when {
-        defaultMargin -> 1000L
+        defaultMargin -> balanced?.let { it.price - (costP ?: 0L) }
         marginMode == 0 -> Parse.percentBp(margin)
         marginMode == 1 -> Parse.money(margin)
         else -> {
@@ -342,6 +359,8 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             else t("லாபம் போடுங்க (0 கூட போடலாம்)", "Enter margin (0 is fine)")
             return
         }
+        if (mrpP > 0 && sell != null && sell > mrpP) { error = t("விலை MRP ${Fmt.rupees(mrpP)}-ஐ விட அதிகமா இருக்கக்கூடாது", "Price cannot be above MRP ${Fmt.rupees(mrpP)}"); return }
+        if (lossText.isNotBlank() && ownLoss == null) { error = t("இழப்பு % சரியில்ல", "Loss % is not valid"); return }
         val minV = if (minStock.isBlank()) 0L else Parse.decimal(minStock, factor)
         if (minV == null) { error = t("Min stock சரியில்ல", "Min stock is not valid"); return }
         val stockV: Long? = if (stock.isBlank()) null else {
@@ -359,7 +378,9 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             marginType = if (marginPercent) MarginType.PERCENT else MarginType.FIXED, marginValue = marginV,
             minStock = minV, currentStock = base?.currentStock ?: 0L, isDaily = daily, isActive = true,
             category = category,
-            code = code, emoji = emoji, barcode = barcode.filter { it.isLetterOrDigit() }
+            code = code, emoji = emoji, barcode = barcode.filter { it.isLetterOrDigit() },
+            mrpPaise = mrpP, lossBp = ownLoss?.coerceIn(0, com.mks.store.domain.PriceEngine.MAX_LOSS_BP) ?: -1,
+            compPaise = Parse.money(comp)?.takeIf { it > 0 } ?: 0L
         )
         scope.launch {
             try {
@@ -424,7 +445,7 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                             when {
                                 sell == null -> "—"
                                 q > 0 && lotSellTotal != null -> Fmt.qty(q, unit) + " = " + Fmt.rupees(lotSellTotal!!) + "  →  " + Fmt.rupees(sell) + "/" + unitLabel
-                                defaultMargin -> Fmt.rupees(sell) + "/" + unitLabel + t(" (10% லாபம்)", " (10% margin)")
+                                defaultMargin -> Fmt.rupees(sell) + "/" + unitLabel + t(" (நியாய விலை)", " (fair price)")
                                 else -> Fmt.rupees(sell) + "/" + unitLabel
                             },
                             color = mk.successText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
@@ -465,11 +486,15 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
             }
             if (heardText.isBlank() && sell != null) {
                 Text(
-                    t("விக்கிறது ", "Sells at ") + Fmt.rupees(sell) + "/" + unitLabel + (if (defaultMargin) t(" (10% லாபம்)", " (10% margin)") else "") +
+                    t("விக்கிறது ", "Sells at ") + Fmt.rupees(sell) + "/" + unitLabel + (if (defaultMargin) t(" (நியாய விலை)", " (fair price)") else "") +
                         amountPreview(sell, unit, s.gramStep).let { if (it.isEmpty()) "" else "\n" + it },
                     color = mk.sub, fontSize = 14.sp
                 )
             }
+            if (costP != null && costP > 0) FairPricePanel(
+                cost = costP, lossBp = lossUsed, lossSource = when { ownLoss != null -> 0; id != null && learned[id] != null -> 1; else -> 2 },
+                rule = rule, mrp = mrpP, comp = Parse.money(comp) ?: 0L, sell = sell, unitLabel = unitLabel, suggestions = suggestions
+            ) { price -> marginMode = 2; margin = Fmt.moneyInput(price); lotSellTotal = null }
 
             // 4. Everything else, out of the way
             Text(
@@ -478,6 +503,12 @@ fun ProductEditScreen(app: MksApp, s: AppSettings, nav: Nav, id: Long?) {
                 modifier = Modifier.clickable { more = !more }.padding(vertical = 6.dp)
             )
             if (more) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MkField(mrp, { mrp = it }, "MRP", keyboard = KeyboardType.Decimal, suffix = "₹/$unitLabel", modifier = Modifier.weight(1f))
+                    MkField(comp, { comp = it }, t("பக்கத்து கடை விலை", "Nearby shop price"), keyboard = KeyboardType.Decimal, suffix = "₹", modifier = Modifier.weight(1f))
+                }
+                MkField(lossText, { lossText = it }, t("இழப்பு % (காலி = தானா)", "Loss % (empty = automatic)"), keyboard = KeyboardType.Decimal, suffix = "%")
+                Label(t("கெட்டது, உடைஞ்சது, பிரிக்கும்போது குறைஞ்சது. உதா: தேங்காய் 10-ல 1 கெட்டா 10%.", "Spoiled, broken or lost while splitting. E.g. 1 bad coconut in 10 = 10%."))
                 MkField(nameEn, { nameEn = it }, t("English பெயர்", "English name"))
                 MkField(aliases, { aliases = it }, t("வேறு பெயர்கள் (comma போட்டு)", "Other names, comma separated"), singleLine = false)
                 Label(t("வகை", "Group"))
@@ -977,6 +1008,66 @@ fun HomeUseScreen(app: MksApp, s: AppSettings, nav: Nav, waste: Boolean = false)
         )
     }
     if (pick) ProductPickerDialog(app, onPick = { product = it; pick = false; qty = "" }, onDismiss = { pick = false })
+}
+
+/**
+ * The fair-price card: bought price → loss → real cost → three prices to pick from.
+ * Shows the sums so the owner sees exactly where the price comes from.
+ */
+@Composable
+private fun FairPricePanel(
+    cost: Long, lossBp: Int, lossSource: Int, rule: com.mks.store.domain.PriceEngine.Rule, mrp: Long, comp: Long,
+    sell: Long?, unitLabel: String, suggestions: List<com.mks.store.domain.PriceEngine.Suggestion>, onPick: (Long) -> Unit
+) {
+    val mk = LocalMk.current
+    val t = LocalTx.current
+    val pe = com.mks.store.domain.PriceEngine
+    val rc = pe.realCost(cost, lossBp)
+    fun pct(bp: Int) = java.math.BigDecimal.valueOf(bp.toLong()).movePointLeft(2).stripTrailingZeros().toPlainString() + "%"
+    MkCard(Modifier.fillMaxWidth(), padding = 16.dp, shape = RoundedCornerShape(24.dp)) {
+        Text("💡 " + t("நியாய விலை", "Fair price"), color = mk.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Label(
+            t("வாங்கினது ", "Bought ") + Fmt.rupees(cost) + " · " + t("இழப்பு ", "loss ") + pct(lossBp) +
+                when (lossSource) { 0 -> t(" (நீங்க போட்டது)", " (yours)"); 1 -> t(" (கடை data)", " (shop data)"); else -> t(" (ஆரம்ப அளவு)", " (starting value)") } +
+                " → " + t("உண்மை அடக்கம் ", "real cost ") + Fmt.rupees(rc) + "/" + unitLabel
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val names = listOf(t("🟢 மலிவு", "🟢 Friendly"), t("🔵 சரியான", "🔵 Balanced"), t("🟠 அதிக", "🟠 Higher"))
+            suggestions.forEach { sg ->
+                val picked = sell == sg.price
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(if (picked) mk.primary else mk.primaryBg)
+                        .clickable { onPick(sg.price) }.padding(vertical = 10.dp, horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(names[sg.label], color = if (picked) mk.onPrimary else mk.primary, fontSize = 12.sp, maxLines = 1)
+                    Text(Fmt.rupees(sg.price), color = if (picked) mk.onPrimary else mk.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(t("லாபம் ", "profit ") + Fmt.rupees(sg.profit) + " · " + pct(sg.marginBp), color = if (picked) mk.onPrimary else mk.sub, fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+        if (sell != null && sell > 0) {
+            Spacer(Modifier.height(10.dp))
+            val m = pe.marginBp(sell, rc)
+            Label(
+                t("உங்க விலை ", "Your price ") + Fmt.rupees(sell) + ": " + t("லாபம் ", "profit ") + Fmt.rupees(sell - rc) +
+                    " · margin " + pct(m) + " · markup " + pct(pe.markupBp(sell, rc))
+            )
+            val flags = pe.check(sell, cost, lossBp, rule, mrp)
+            val (msg, color) = when {
+                com.mks.store.domain.PriceEngine.Flag.OVER_MRP in flags -> t("⛔ MRP ${Fmt.rupees(mrp)}-ஐ விட அதிகம். வைக்க முடியாது.", "⛔ Above MRP ${Fmt.rupees(mrp)}. Not allowed.") to mk.dangerText
+                com.mks.store.domain.PriceEngine.Flag.LOSS in flags -> t("⚠️ இழப்பை சேர்த்தா நஷ்டம் ${Fmt.rupees(rc - sell)}/$unitLabel", "⚠️ After loss this sells at ${Fmt.rupees(rc - sell)}/$unitLabel below cost") to mk.dangerText
+                com.mks.store.domain.PriceEngine.Flag.LOW in flags -> t("லாபம் குறைவு (இந்த வகைக்கு ${pct(rule.minBp)}–${pct(rule.maxBp)})", "Low profit (this group: ${pct(rule.minBp)}–${pct(rule.maxBp)})") to mk.warningText
+                com.mks.store.domain.PriceEngine.Flag.HIGH in flags -> t("லாபம் அதிகம் (இந்த வகைக்கு ${pct(rule.maxBp)} வரை). வாடிக்கையாளருக்கு நியாயமா பாருங்க.", "High profit (this group: up to ${pct(rule.maxBp)}). Check it is fair to customers.") to mk.warningText
+                else -> "✓ " + t("நியாயமான விலை", "Fair price") to mk.successText
+            }
+            Text(msg, color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+        if (comp > 0) Label(t("பக்கத்து கடை ", "Nearby shop ") + Fmt.rupees(comp) + (if (sell != null && sell > 0) " · " + t("நம்ம விலை ", "ours ") + (if (sell > comp) "+" + Fmt.rupees(sell - comp) else if (sell < comp) "−" + Fmt.rupees(comp - sell) else "=") else ""))
+        if (mrp > 0) Label("MRP " + Fmt.rupees(mrp))
+    }
 }
 
 /** Printable code list, grouped by letter: "V01  தக்காளி  ₹30/kg". */

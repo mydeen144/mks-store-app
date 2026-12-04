@@ -37,7 +37,7 @@ class LogicTest {
 
     @Test fun amountToGrams() {
         assertEquals(76L, Pricing.qtyForAmount(1000, 13200, UnitType.WEIGHT, 1))  // ₹10 of ₹132/kg = 75.76 g
-        assertEquals(75L, Pricing.qtyForAmount(1000, 13200, UnitType.WEIGHT, 5))
+        assertEquals(80L, Pricing.qtyForAmount(1000, 13200, UnitType.WEIGHT, 5))  // rounded up: customer never gets less
         assertEquals(80L, Pricing.qtyForAmount(1000, 13200, UnitType.WEIGHT, 10))
         assertEquals(0L, Pricing.qtyForAmount(1000, 0, UnitType.WEIGHT, 5))
     }
@@ -451,6 +451,36 @@ class LogicTest {
         assertEquals("Thai Amavasai", days[F.dayStart(2027, 2, 6)])
         assertEquals("Aadi Amavasai", days[F.dayStart(2027, 8, 2)])
         assertEquals("Pongal", days[F.dayStart(2027, 1, 15)])
+    }
+
+    @Test fun fairPrice() {
+        val pe = com.mks.store.domain.PriceEngine
+        // Document example: rice ₹90, 5% margin, no loss → ₹94.74 exactly, rounds to ₹95
+        assertEquals(9474L, pe.priceFor(9000, 500))
+        // Coconut ₹30, 1 in 10 bad → real cost ₹33.34 (rounded up), 10% margin → ₹37
+        val rc = pe.realCost(3000, 1000)
+        assertEquals(3334L, rc)
+        assertEquals(3700L, pe.roundPrice(pe.priceFor(rc, 1000), rc))
+        // Dal ₹110/kg, 2% loss, 7% margin → ₹121/kg
+        val dal = pe.realCost(11000, 200)
+        assertEquals(12100L, pe.roundPrice(pe.priceFor(dal, 700), dal))
+        // never above MRP, never below real cost
+        assertEquals(10000L, pe.roundPrice(10600, 9000, mrp = 10000))
+        assertEquals(9100L, pe.roundPrice(9010, 9050))
+        // margin vs markup: ₹100 sold, ₹90 cost → margin 10%, markup 11.11%
+        assertEquals(1000, pe.marginBp(10000, 9000))
+        assertEquals(1111, pe.markupBp(10000, 9000))
+        val rule = com.mks.store.domain.PriceEngine.Rule("x", 0, 300, 500, 700)
+        val sg = pe.suggest(10000, 0, rule)
+        assertEquals(listOf(10300L, 10500L, 10800L), sg.map { it.price })
+        assertEquals(listOf(com.mks.store.domain.PriceEngine.Flag.OVER_MRP), pe.check(12000, 10000, 0, rule, 11500).take(1))
+        assertEquals(listOf(com.mks.store.domain.PriceEngine.Flag.LOSS), pe.check(9900, 10000, 0, rule, 0))
+        assertEquals(listOf(com.mks.store.domain.PriceEngine.Flag.HIGH), pe.check(12000, 10000, 0, rule, 0))
+        assertEquals(emptyList<Any>(), pe.check(10500, 10000, 0, rule, 0))
+        // loss learned: 10 kg sold, 1 kg spoiled → 9.09%; too little data → none; capped at 25%
+        assertEquals(909, pe.learnedLossBp(10_000, 1_000, 0, 5_000))
+        assertEquals(null, pe.learnedLossBp(1_000, 100, 0, 5_000))
+        assertEquals(2500, pe.learnedLossBp(5_000, 5_000, 0, 5_000))
     }
 
     @Test fun drawerWithVaravu() {

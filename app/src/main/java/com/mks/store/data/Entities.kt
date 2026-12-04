@@ -104,7 +104,29 @@ data class Product(
     val emoji: String = "",
     /** packet barcode, digits */
     @ColumnInfo(defaultValue = "")
-    val barcode: String = ""
+    val barcode: String = "",
+    /** printed MRP per unit; 0 = none. The price may never go above it. */
+    @ColumnInfo(defaultValue = "0")
+    val mrpPaise: Long = 0,
+    /** this item's own loss % in bp; -1 = use the group's (or what the shop's data shows) */
+    @ColumnInfo(defaultValue = "-1")
+    val lossBp: Int = -1,
+    /** price at a nearby shop, for comparison; 0 = not known */
+    @ColumnInfo(defaultValue = "0")
+    val compPaise: Long = 0
+)
+
+/** Total stock movement of one kind for one item. */
+data class MoveSum(val productId: Long, val type: String, val qty: Long)
+
+/** Fair-price rule for a group: loss and the profit range, in bp. Owner can edit. */
+@Entity(tableName = "price_rules")
+data class PriceRule(
+    @PrimaryKey val category: String,
+    val lossBp: Int,
+    val minBp: Int,
+    val recBp: Int,
+    val maxBp: Int
 )
 
 @Entity(tableName = "price_history", indices = [Index("productId")])

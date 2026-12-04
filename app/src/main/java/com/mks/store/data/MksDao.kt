@@ -315,6 +315,23 @@ interface MksDao {
     @Query("SELECT * FROM products")
     suspend fun allProducts(): List<Product>
 
+    // ---------- Fair price rules ----------
+    @Query("SELECT * FROM price_rules")
+    fun observePriceRules(): Flow<List<PriceRule>>
+
+    @Query("SELECT * FROM price_rules")
+    suspend fun priceRules(): List<PriceRule>
+
+    @androidx.room.Upsert
+    suspend fun upsertPriceRule(r: PriceRule)
+
+    @Query("DELETE FROM price_rules")
+    suspend fun clearPriceRules()
+
+    /** Stock movement per item and kind since [since] (signed: sales and waste are negative). */
+    @Query("SELECT productId, type, COALESCE(SUM(qtyChange), 0) AS qty FROM stock_moves WHERE createdAt >= :since GROUP BY productId, type")
+    suspend fun moveSums(since: Long): List<MoveSum>
+
     @Query("UPDATE products SET code = :code WHERE id = :id")
     suspend fun setCode(id: Long, code: String)
 

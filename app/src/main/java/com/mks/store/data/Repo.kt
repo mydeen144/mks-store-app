@@ -104,6 +104,50 @@ class Repo(private val db: AppDatabase) {
         dao.updateProduct(p.copy(aliases = merged, updatedAt = now()))
     }
 
+    // ---------------- Fair prices ----------------
+
+    /** Rules per group: the owner's, else the starting values. */
+    suspend fun priceRules(): Map<String, com.mks.store.domain.PriceEngine.Rule> {
+        val saved = dao.priceRules().associate { it.category to com.mks.store.domain.PriceEngine.Rule(it.category, it.lossBp, it.minBp, it.recBp, it.maxBp) }
+        return com.mks.store.domain.PriceEngine.defaults.associateBy { it.category } + saved
+    }
+
+    suspend fun savePriceRule(r: com.mks.store.domain.PriceEngine.Rule) {
+        require(r.lossBp in 0..com.mks.store.domain.PriceEngine.MAX_LOSS_BP && r.minBp in 0..9000 && r.minBp <= r.recBp && r.recBp <= r.maxBp && r.maxBp <= 9000)
+        dao.upsertPriceRule(PriceRule(r.category, r.lossBp, r.minBp, r.recBp, r.maxBp))
+    }
+
+    suspend fun resetPriceRules() = dao.clearPriceRules()
+
+    /** Loss seen in the last 30 days per item (spoiled + missing at count), where there is enough data. */
+    suspend fun learnedLoss(products: List<Product>): Map<Long, Int> {
+        val since = now() - 30L * 24 * 3600 * 1000
+        val sums = dao.moveSums(since).groupBy { it.productId }
+        val out = HashMap<Long, Int>()
+        for (p in products) {
+            val m = sums[p.id] ?: continue
+            fun q(type: String) = m.filter { it.type == type }.sumOf { it.qty }
+            val sold = -(q(MoveType.SALE) + q(MoveType.CANCEL) + q(MoveType.RETURN))
+            val wasted = -q(MoveType.WASTE)
+            val shrink = -q(MoveType.ADJUST)
+            val minOut = if (p.unitType == UnitType.PIECE) 20L else 5_000L
+            com.mks.store.domain.PriceEngine.learnedLossBp(sold, wasted, shrink, minOut)?.let { out[p.id] = it }
+        }
+        return out
+    }
+
+    /** The loss % to use: the item's own, else the shop's data, else the group's starting value. */
+    fun lossFor(p: Product, rule: com.mks.store.domain.PriceEngine.Rule, learned: Int?): Int =
+        if (p.lossBp >= 0) p.lossBp else learned ?: rule.lossBp
+
+    /** Owner picked a price: store it (cost unchanged). */
+    suspend fun setSellPrice(id: Long, sell: Long) = db.withTransaction {
+        val p = dao.product(id) ?: return@withTransaction
+        require(sell >= 0)
+        require(p.mrpPaise <= 0 || sell <= p.mrpPaise) { "Above MRP" }
+        dao.setMargin(id, MarginType.FIXED, sell - p.costPaise, now())
+    }
+
     /** Test mode only: a price and some stock for every item without one, and a few customers. */
     suspend fun fillTestData() = db.withTransaction {
         val t = now()

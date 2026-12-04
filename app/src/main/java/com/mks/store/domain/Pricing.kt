@@ -30,13 +30,17 @@ object Pricing {
     fun amountFor(ratePaise: Long, qty: Long, unitType: String): Long =
         roundDiv(ratePaise * qty, divisor(unitType))
 
-    /** How many base units to give for [amountPaise], rounded to [step] (1, 5 or 10 g). */
+    /**
+     * How many base units to give for [amountPaise], rounded to [step] (1, 5 or 10 g).
+     * Weight is rounded UP, in the customer's favour: they never get less than they paid for.
+     */
     fun qtyForAmount(amountPaise: Long, ratePaise: Long, unitType: String, step: Long): Long {
         if (ratePaise <= 0 || amountPaise <= 0) return 0
-        val raw = roundDiv(amountPaise * divisor(unitType), ratePaise)
-        if (unitType == UnitType.PIECE) return raw
+        if (unitType == UnitType.PIECE) return roundDiv(amountPaise, ratePaise)
+        val exact = amountPaise * divisor(unitType)
+        val raw = (exact + ratePaise - 1) / ratePaise
         val s = if (step < 1) 1 else step
-        return roundDiv(raw, s) * s
+        return ((raw + s - 1) / s) * s
     }
 
     /** "2.5 kg for ₹100" -> ₹40 per kg. Rate per kg / L / piece from a lot. */
