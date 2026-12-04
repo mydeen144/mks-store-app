@@ -478,10 +478,8 @@ fun BillActions(app: com.mks.store.MksApp, s: AppSettings, billId: Long, modifie
                     if (printer.isNotBlank()) {
                         PrintShow.printBill(ctx, app, s, billId, t.ta)
                     } else {
-                        val r = makeBillPicture(app, s, billId, t.ta) ?: return@launch
-                        try { BillImage.print(ctx, BillImage.toMono(r.first), billId) } catch (e: Exception) {
-                            android.widget.Toast.makeText(ctx, t("Print முடியல", "Could not print"), android.widget.Toast.LENGTH_SHORT).show()
-                        }
+                        // no printer yet: show how it will come out (same animation), with other options
+                        PrintShow.preview(ctx, app, s, billId, t.ta)
                     }
                 }
             },

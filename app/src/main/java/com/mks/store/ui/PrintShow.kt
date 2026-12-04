@@ -86,6 +86,38 @@ object PrintShow {
         }
     }
 
+    /** No printer connected: play the paper animation only, then offer A4 print / WhatsApp. */
+    fun preview(ctx: Context, app: MksApp, s: AppSettings, id: Long, ta: Boolean) {
+        app.appScope.launch {
+            val r = makeBillPicture(app, s, id, ta, ThermalPrinter.dots(s.raw["paper"])) ?: return@launch
+            billId = id
+            share = {
+                app.appScope.launch {
+                    runCatching {
+                        val w = makeBillPicture(app, s, id, ta) ?: return@runCatching
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            BillImage.share(ctx, w.first, id, w.second?.phone, s.shopName + " · " + (if (ta) "பில் #" else "Bill #") + id)
+                        }
+                    }
+                }
+            }
+            systemPrint = {
+                app.appScope.launch {
+                    runCatching {
+                        val w = makeBillPicture(app, s, id, ta) ?: return@runCatching
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { BillImage.print(ctx, BillImage.toMono(w.first), id) }
+                    }
+                }
+            }
+            state = 0
+            bmp = r.first
+            delay(PAPER_MS)
+            if (billId == id) state = 3
+        }
+    }
+    private var systemPrint: (() -> Unit)? = null
+    fun printA4() { systemPrint?.invoke(); bmp = null }
+
     fun close() { bmp = null }
     fun again() { retry?.invoke() }
     fun send() { share?.invoke(); bmp = null }
@@ -126,6 +158,18 @@ fun PrintOverlay() {
                 when (PrintShow.state) {
                     0 -> Text(t("🖨 Print ஆகுது…", "🖨 Printing…"), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     1 -> Text("✓ " + t("அச்சாச்சு", "Printed"), color = Color(0xFF7CE495), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    3 -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(t("Printer இணைக்கல · இப்படி தான் வரும்", "No printer yet · this is how it prints"), color = Color(0xFFFFD54F), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("WhatsApp", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xFF1FA855)).clickable { PrintShow.send() }.padding(horizontal = 14.dp, vertical = 8.dp))
+                            Text("A4 / PDF", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(mk.primary).clickable { PrintShow.printA4() }.padding(horizontal = 14.dp, vertical = 8.dp))
+                            Text(t("மூடு", "Close"), color = Color.White, fontSize = 15.sp,
+                                modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xFF555B66)).clickable { PrintShow.close() }.padding(horizontal = 14.dp, vertical = 8.dp))
+                        }
+                    }
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(t("Printer கிடைக்கல", "Printer not reachable"), color = Color(0xFFFF8A80), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
